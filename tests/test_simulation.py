@@ -425,16 +425,16 @@ class TestErrorHandling:
         S.level = -1
         S.compile()
 
-        # Second case: 1/(hour*dm³) * (1 + 10/r) - genuinely wrong dimensions
-        try:
-            A, B = BaseSpecies()
-            A >> 2 * A @ (lambda r: (1 / (u.hour * u.decimeter**3)) * (1 + 10 / r))
-            S = Simulation(A)
-            S.level = -1
-            S.compile()
-            pytest.fail("Expected error was not raised")
-        except (SystemExit, MobsPyError):
-            assert True
+        # Count-valued inputs may yield a concentration rate per hour.
+        A = BaseSpecies()
+        A >> 2 * A @ (lambda r: (1 / (u.hour * u.decimeter**3)) * (1 + 10 / r))
+        Simulation(A).compile()
+
+        # Neither input interpretation turns an inverse squared time into a rate.
+        A = BaseSpecies()
+        A >> 2 * A @ (lambda r: (1 / u.hour**2) * (1 + 10 / r))
+        with pytest.raises(MobsPyError):
+            Simulation(A).compile()
 
     def test_wrong_rate(self):
         try:

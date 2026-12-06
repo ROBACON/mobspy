@@ -8,7 +8,8 @@ import logging
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
-from mobspy.constants import DOT_SEPARATOR, SBML_LOCATION
+from mobspy.constants import SBML_LOCATION
+from mobspy.species_names import display_species
 
 _logger = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ def assign_values_to_model(
             for model in models:
                 try:
                     model.species_for_sbml[location] = parameter_value
-                    dot_loc = location.replace(DOT_SEPARATOR, ".")
+                    dot_loc = display_species(location)
                     model.species_not_mapped[dot_loc] = parameter_value
                 except KeyError:
                     pass

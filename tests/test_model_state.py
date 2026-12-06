@@ -2,9 +2,11 @@
 
 import math
 
+import libsbml
 import pytest
 
 from mobspy import BaseSpecies, Simulation, Zero, u
+from mobspy.species_names import display_species
 
 
 def decay():
@@ -53,6 +55,52 @@ def test_update_species_by_characteristic_name():
     sim.update_model(["A.alive", 50], ["A_dot_dead", 20])
     assert sim.compiled_model.species["A.alive"] == 50
     assert sim.compiled_model.species["A.dead"] == 20
+
+
+def test_ambiguous_species_identifier() -> None:
+    First, Second = BaseSpecies(["First", "Second"])
+    First.a
+    First.a_dot
+    Second.b
+    Second.dot_b
+    Thing = First * Second
+    First.a >> First.a_dot @ 2
+
+    Thing.a.dot_b(11)
+    Thing.a_dot.b(23)
+    sim = Simulation(Thing)
+    sim.compile(verbose=False)
+    assert sim.all_species_not_mapped == {
+        "Thing.a.b": 0,
+        "Thing.a.dot_b": 11,
+        "Thing.a_dot.b": 23,
+        "Thing.a_dot.dot_b": 0,
+    }
+    doc = libsbml.readSBMLFromString(sim.generate_sbml()[0])
+    model = doc.getModel()
+    assert model.getNumSpecies() == 4
+    edges = []
+    for reaction in model.getListOfReactions():
+        [reactant] = reaction.getListOfReactants()
+        [product] = reaction.getListOfProducts()
+        assert reactant.getStoichiometry() == product.getStoichiometry() == 1
+        edges.append(
+            (
+                display_species(reactant.getSpecies()),
+                display_species(product.getSpecies()),
+            )
+        )
+    assert sorted(edges) == [
+        ("Thing.a.b", "Thing.a_dot.b"),
+        ("Thing.a.dot_b", "Thing.a_dot.dot_b"),
+    ]
+
+    sim.update_model(["Thing.a.dot_b", 13], ["Thing.a_dot.b", 29])
+    sim.level = -1
+    sim.plot_data = False
+    sim.run(duration=1)
+    assert sim.results["Thing.a.dot_b"][0][0] == pytest.approx(13)
+    assert sim.results["Thing.a_dot.b"][0][-1] == pytest.approx(29)
 
 
 def test_composition_repeated_exports_and_runs_do_not_modify_children():
@@ -358,3 +406,77 @@ def test_replacing_an_end_condition_invalidates_compilation():
     sim.run()
     assert sim.fres["Time"][-1] > first_time
     assert sim.fres["A"][-1] <= 20
+
+
+@pytest.mark.parametrize(
+    ("source_method", "target_method", "initial", "expected"),
+    [
+        ("stochastic", "stochastic", 15, 15),
+        ("directmethod", "directmethod", 15, 15),
+        ("deterministic", "stochastic", 14.75, 14),
+    ],
+)
+def test_stage_transfer_recovers_discrete_counts(
+    source_method, target_method, initial, expected
+):
+    A, B, C = BaseSpecies(["A", "B", "C"])
+    # C stays zero, so neither stage can change A.
+    A + C >> C @ 1
+    B >> Zero @ 1
+    A(initial)
+    B(100)
+    first, second = Simulation(A | B | C), Simulation(A | B | C)
+    first.volume, second.volume = 11, 1
+    first.simulation_method, second.simulation_method = source_method, target_method
+    first.duration = second.duration = 1
+
+    chain = first + second
+    chain.run(jobs=1, plot_data=False, output_concentration=False)
+    assert chain.fres["A"][0] == pytest.approx(initial)
+    assert chain.fres["A"][-1] == expected
+
+
+def _stage_with_constant_colors(red, blue, volume):
+    A, B = BaseSpecies(["A", "B"])
+    A.red(red)
+    A.blue(blue)
+    B(10)
+    B >> Zero @ 1
+    stage = Simulation(A | B)
+    stage.duration = 1
+    stage.volume = volume
+    return stage, B
+
+
+@pytest.mark.parametrize("conditional", [False, True])
+def test_omitted_columns_use_actual_stage_initial_amounts(conditional):
+    first, _ = _stage_with_constant_colors(17, 3, 1)
+    second, clock = _stage_with_constant_colors(0, 0, 1 if conditional else 2)
+    if conditional:
+        # Force continuation chunks while the two color columns remain omitted.
+        second.duration = clock < 1
+        second.initial_conditional_duration = 0.1
+    chain = first + second
+    chain.run(jobs=1, plot_data=False, output_concentration=False)
+    times = chain.fres["Time"]
+    assert times[-1] > 1.1
+    for name, count in (("A.red", 17), ("A.blue", 3), ("A", 20)):
+        assert chain.fres[name] == pytest.approx([count] * len(times))
+
+
+def test_family_total_combines_reported_and_omitted_columns():
+    A = BaseSpecies(["A"])
+    A.red(5)
+    A.blue(0)
+    A.grey(17)
+    A.red >> A.blue @ 1
+    stage = Simulation(A)
+    stage.duration = 1
+    stage.volume = 2
+    stage.run(jobs=1, plot_data=False, output_concentration=False)
+
+    times = stage.fres["Time"]
+    assert stage.fres["A.red"][-1] == pytest.approx(5 / math.e, rel=1e-5)
+    assert stage.fres["A.blue"][-1] == pytest.approx(5 - 5 / math.e, rel=1e-5)
+    assert stage.fres["A.grey"] == pytest.approx([17] * len(times))
+    assert stage.fres["A"] == pytest.approx([22] * len(times))

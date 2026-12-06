@@ -485,7 +485,7 @@ class TestDimensions:
         Ball(10 / u.meter**2)
         Child(1 / u.meter**2)
         Bacteria(1 * u.mol)
-        Bacteria >> mobspy.Zero @ (1 * u.mol / u.second)
+        Bacteria >> mobspy.Zero @ (1 / u.second)
         Ball + Child + Child >> (Ball + Child) @ (1e-3 * (u.meter**4) / u.hour)
         Ball + Child >> Ball @ (1e-3 * (u.meter**2) / u.hour)
         S = Simulation(Ball | Child | Bacteria)

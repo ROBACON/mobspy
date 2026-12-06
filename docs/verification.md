@@ -1,7 +1,7 @@
 # Testing notebooks and examples
 
-CI installs the built wheel and runs the full test suite on Python 3.11–3.14.
-This includes all 16 tutorial notebooks and all 25 MobsPy example scripts in
+CI installs the built wheel and runs tests on Python 3.11–3.14.
+Release validation includes all 16 tutorial notebooks and all 25 MobsPy example scripts in
 `docs/example_models/`, including the application and journal subdirectories.
 New notebooks and scripts in those directories are discovered automatically.
 
@@ -15,8 +15,9 @@ also assert the results they demonstrate.
 Scripts execute as written in separate Python processes, with copies of their
 example assets in temporary directories. Matplotlib uses its headless `Agg`
 backend, and Plotly uses its JSON renderer. Plot construction and file saving
-remain enabled. The XOR example runs its full 50-by-50 parameter sweep; allow
-several minutes for the complete suite.
+remain enabled. The notebooks and example scripts, including the 50-by-50 XOR parameter sweep,
+carry the `slow` marker. Local defaults, pushes, and pull requests skip slow
+tests. Release validation runs them.
 
 ## Run locally
 
@@ -27,10 +28,19 @@ python -m pip install -e ".[test]"
 python -m pytest tests/
 ```
 
-Run only the notebooks and example scripts:
+Plain `python -m pytest` runs the quick checks. Use `python -m pytest -m slow`
+for the slow checks, or `python -m pytest -m ""` for the complete suite.
+
+To run just the XOR example:
 
 ```bash
-python -m pytest tests/test_notebooks.py tests/test_example_models.py
+python -m pytest -m slow -k Logical_XOR_Gate
+```
+
+To run the notebooks and example scripts:
+
+```bash
+python -m pytest -m slow tests/test_notebooks.py tests/test_example_models.py
 ```
 
 Jupyter must be allowed to open local sockets for communication with its kernels.

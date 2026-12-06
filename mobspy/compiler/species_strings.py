@@ -6,6 +6,7 @@ from itertools import product as itertools_product
 from typing import Any
 
 from mobspy.constants import STD_CHAR
+from mobspy.species_names import encode_species
 from mobspy.types import ConcreteSpeciesId
 
 
@@ -77,12 +78,7 @@ def construct_species_char_list(
             species_char_list.append(obj.first_characteristic)
 
     if symbol is not None:
-        result: str = (
-            symbol.join([spe_object.get_name(), *species_char_list[1:]])
-            if len(species_char_list) > 1
-            else spe_object.get_name()
-        )
-        return result
+        return encode_species([spe_object.get_name(), *species_char_list[1:]], symbol)
 
     return species_char_list
 
@@ -133,11 +129,7 @@ def construct_all_combinations(
     to_return: list[Any] = []
     for i in itertools_product(*list_of_all_possibilities):
         if symbol is not None:
-            to_return.append(
-                symbol.join([spe_object.get_name(), *list(i)[1:]])
-                if len(i) > 1
-                else spe_object.get_name()
-            )
+            to_return.append(encode_species([spe_object.get_name(), *i[1:]], symbol))
         else:
             to_return.append(list(i))
 

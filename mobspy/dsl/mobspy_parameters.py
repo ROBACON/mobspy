@@ -80,11 +80,10 @@ class Internal_Parameter_Constructor(me_ExpressionDefiner, me_QuantityConverter)
         self.conversion_factor = self.convert_received_unit(basis).magnitude
         self.original_unit = value.units
 
-        # Store the converted (MobsPy standard) unit for unit tracking.
-        # This ensures concentration parameters (e.g. millimolar -> counts/dm³)
-        # are compatible with species unit_conc_op (1/dm³) during addition.
-        self._unit_count_op = converted
-        self._unit_conc_op = converted
+        # Keep the declared dimensions for expression inference. The model being
+        # compiled decides whether moles are represented as substance or items.
+        self._unit_count_op = original
+        self._unit_conc_op = original
         self._unit_operation = converted
         self._has_units = True
 

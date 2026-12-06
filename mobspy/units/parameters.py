@@ -37,10 +37,11 @@ def parameter_values(
             real_magnitude(ctx.convert_counts(value, ctx.resolved_volume_magnitude))
             for value in quantities
         ]
-    return [_convert_parameter(value, ctx) for value in quantities]
+    return [parameter_magnitude(value, ctx) for value in quantities]
 
 
-def _convert_parameter(value: Quantity, context: ModelUnitContext) -> float:
+def parameter_magnitude(value: Quantity, context: ModelUnitContext) -> float:
+    """Express a physical scalar in the units used by a compiled expression."""
     dimensions = dict(value.dimensionality)
     if set(dimensions) - {"[time]", "[length]", "[substance]"}:
         raise ParameterError(f"Unsupported parameter dimensions: {value}")

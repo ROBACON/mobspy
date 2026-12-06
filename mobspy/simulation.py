@@ -19,7 +19,6 @@ from pint import Quantity
 
 from mobspy.compiled_state import CompiledState
 from mobspy.compiler.compiler import compile_model
-from mobspy.constants import DOT_SEPARATOR
 from mobspy.dsl.any_species import (
     Any,
 )
@@ -88,6 +87,7 @@ from mobspy.results.time_series import (
 from mobspy.runtime import build_execution_plan
 from mobspy.simulation_composition import SimulationComposition
 from mobspy.simulation_config import PlotConfig, SimulationConfig
+from mobspy.species_names import normalize_species_key
 from mobspy.types import (
     BackendResults,
     ConcreteModel,
@@ -440,9 +440,6 @@ class Simulation(
         from mobspy.dsl.mobspy_parameters import (  # noqa: PLC0415  # circular import
             Internal_Parameter_Constructor,
         )
-        from mobspy.types import (  # noqa: PLC0415  # circular import
-            ConcreteSpeciesId as _CID,  # noqa: N814  # alias
-        )
 
         try:
             is_species = arg[0].is_spe_or_reac()
@@ -454,8 +451,7 @@ class Simulation(
         elif isinstance(arg[0], str):
             test_model = self._list_of_models[0]
             is_parameter = arg[0] in test_model.parameters_for_sbml
-            display_key = _CID.from_sbml_id(arg[0]).to_display()
-            is_species = display_key in test_model.species_for_sbml
+            is_species = normalize_species_key(arg[0]) in test_model.species_for_sbml
 
             if is_parameter:
                 self._update_parameter(arg)
@@ -516,10 +512,7 @@ class Simulation(
         )
 
         if isinstance(arg[0], str):
-            from mobspy.types import ConcreteSpeciesId  # noqa: PLC0415
-
-            name = arg[0].replace(".", DOT_SEPARATOR)
-            name = ConcreteSpeciesId.from_sbml_id(name).to_sbml_id()
+            name = normalize_species_key(arg[0])
             self.compiled_model.species[name] = spe_count
             return
 

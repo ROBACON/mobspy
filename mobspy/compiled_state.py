@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from mobspy.constants import DOT_SEPARATOR
+from mobspy.species_names import display_species
 
 if TYPE_CHECKING:
     from mobspy.types import (
@@ -113,7 +113,7 @@ class CompiledState:
     @property
     def all_species_not_mapped(self) -> dict[str, int | float]:
         return {
-            name.replace(DOT_SEPARATOR, "."): value
+            display_species(name): value
             for name, value in (self._species_for_sbml or {}).items()
         }
 

@@ -1,0 +1,17 @@
+name = "mobspyProofs"
+defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction"]
+testDriver = "MobsPyTests"
+
+[[lean_lib]]
+name = "MobsPy"
+
+[[lean_lib]]
+name = "MobsPyTests"
+
+[[lean_exe]]
+name = "checkExpansion"
+root = "CheckExpansion"
+
+[[lean_exe]]
+name = "checkMassAction"
+root = "CheckMassAction"

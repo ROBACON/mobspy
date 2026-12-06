@@ -8,6 +8,10 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      run_slow:
+        description: Include slow tests
+        type: boolean
+        default: false
       ref:
         description: Commit to validate
         required: false
@@ -100,6 +104,9 @@ jobs:
       - name: Smoke test the installed wheel
         run: python -I scripts/smoke_wheel.py
       - name: Test the installed wheel
+        env:
+          # An empty marker expression includes every test for release validation.
+          PYTEST_ADDOPTS: ${{ inputs.run_slow && '-m ""' || '' }}
         run: python -I -m pytest tests/ --import-mode=importlib --cov --cov-report=term-missing
 
   comparisons:

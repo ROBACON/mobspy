@@ -9,6 +9,7 @@ from mobspy.compiler.species_strings import (
 )
 from mobspy.constants import DOT_SEPARATOR
 from mobspy.exceptions import EventError
+from mobspy.species_names import decode_species
 
 if TYPE_CHECKING:
     from pint import Quantity
@@ -320,7 +321,7 @@ class MetaSpeciesLogicResolver:
         return [
             x
             for x in species_for_sbml
-            if reference_set.issubset(set(x.split(DOT_SEPARATOR)))
+            if reference_set.issubset(set(decode_species(x)))
         ]
 
     def generate_string(

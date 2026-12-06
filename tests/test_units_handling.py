@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mobspy import BaseSpecies, Simulation, u
+import pytest
+
+from mobspy import BaseSpecies, Simulation, Zero, u
 
 
 def test_def_by_str():
@@ -93,3 +95,36 @@ def test_print_vs_str():
     MySim.volume = 1 * u.mL
     MySim.compile()
     MySim.run(duration=duration, unit_x=u.min, unit_y=1 / u.mL, plot_data=False)
+
+
+@pytest.mark.parametrize("volume", [1 * u.mL, 0.001 * u.liter])
+def test_particle_concentration_reported_in_moles(volume):
+    A = BaseSpecies(["A"])
+    A(602_214_076)  # Exactly one femtomole.
+    A >> Zero @ (1 / u.second)
+    sim = Simulation(A)
+    sim.volume = volume
+    sim.run(
+        duration=1 * u.second,
+        unit_y=u.mole / u.liter,
+        output_concentration=True,
+        jobs=1,
+        plot_data=False,
+    )
+    assert sim.fres["A"][0] == pytest.approx(1e-12, rel=1e-12, abs=0)
+
+
+def test_molar_concentration_reported_in_particles():
+    A = BaseSpecies(["A"])
+    A(1e-15 * u.mole)
+    A >> Zero @ (1 / u.second)
+    sim = Simulation(A)
+    sim.volume = 1 * u.mL
+    sim.run(
+        duration=1 * u.second,
+        unit_y=1 / u.mL,
+        output_concentration=True,
+        jobs=1,
+        plot_data=False,
+    )
+    assert sim.fres["A"][0] == pytest.approx(602_214_076, rel=1e-12)

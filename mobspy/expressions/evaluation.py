@@ -476,18 +476,6 @@ class ExpressionDefiner:
         _has_units = _check_either_has_units(self, other)
         _validate_unit_ops(self, other, count_op, conc_op)
 
-        if isinstance(self, (Quantity, OverrideQuantity)):
-            self = QuantityConverter.convert_received_unit(self)  # type: ignore[assignment]  # noqa: PLW0642
-        if isinstance(other, (Quantity, OverrideQuantity)):
-            other = QuantityConverter.convert_received_unit(other)
-
-        count_op = _safe_convert_unit_op(count_op)
-        conc_op = _safe_convert_unit_op(conc_op)
-
-        operation = _build_operation_node(
-            self, other, symbol, count_op, direct_sense, operation
-        )
-
         new_parameter_set = self._parameter_set
         new_expression_variables = self._expression_variables
 
@@ -497,6 +485,21 @@ class ExpressionDefiner:
             new_expression_variables = new_expression_variables.union(
                 other._expression_variables
             )
+
+        # Constant parameter expressions must retain their substance dimension
+        # until the compiler knows their reaction order and amount unit.
+        if new_expression_variables or not new_parameter_set:
+            count_op = _safe_convert_unit_op(count_op)
+            conc_op = _safe_convert_unit_op(conc_op)
+        operation = _build_operation_node(
+            self,
+            other,
+            symbol,
+            count_op,
+            direct_sense,
+            operation,
+            defer_units=bool(new_parameter_set and not new_expression_variables),
+        )
 
         new_species_list_operation_order = list(
             getattr(self, "species_list_operation_order", [])
@@ -606,6 +609,38 @@ def _safe_convert_unit_op(op: Any) -> Any:
     return op
 
 
+class _QuantityLiteral(ExprNode):
+    """Keep a parameter expression reusable across models with different units."""
+
+    def __init__(self, value: Quantity) -> None:
+        self.value = value
+
+    def render(self) -> str:
+        from mobspy.expressions.context import (  # noqa: PLC0415
+            get_compilation_model_context,
+        )
+        from mobspy.units.model_context import ModelUnitContext  # noqa: PLC0415
+        from mobspy.units.parameters import parameter_magnitude  # noqa: PLC0415
+
+        context = get_compilation_model_context() or ModelUnitContext()
+        return str(parameter_magnitude(self.value, context))
+
+
+def _operand_node(operand: Any, *, defer_units: bool) -> ExprNode:
+    if isinstance(operand, Quantity):
+        if defer_units:
+            value = (
+                operand.q_object if isinstance(operand, OverrideQuantity) else operand
+            )
+            return _QuantityLiteral(value)
+        return _to_expr_node(QuantityConverter.convert_received_unit(operand).magnitude)
+    if isinstance(operand, ExpressionDefiner) and isinstance(
+        operand._operation, ExprNode
+    ):
+        return operand._operation
+    return _to_expr_node(str(operand))
+
+
 def _build_operation_node(  # noqa: PLR0913  # complex function signature
     self_obj: Any,
     other: Any,
@@ -613,6 +648,8 @@ def _build_operation_node(  # noqa: PLR0913  # complex function signature
     count_op: Any,
     direct_sense: bool,
     operation: Any,
+    *,
+    defer_units: bool,
 ) -> Any:
     """Build the AST operation node or extract numeric magnitude."""
     self_is_symbolic = isinstance(self_obj._operation, (str, ExprNode))
@@ -621,21 +658,8 @@ def _build_operation_node(  # noqa: PLR0913  # complex function signature
     )
 
     if self_is_symbolic or other_is_symbolic:
-        node_self = (
-            _to_expr_node(self_obj.magnitude)
-            if isinstance(self_obj, (Quantity, OverrideQuantity))
-            else _to_expr_node(self_obj._operation)
-            if isinstance(self_obj._operation, ExprNode)
-            else _to_expr_node(str(self_obj))
-        )
-        node_other = (
-            _to_expr_node(other.magnitude)
-            if isinstance(other, (Quantity, OverrideQuantity))
-            else _to_expr_node(other._operation)
-            if isinstance(other, ExpressionDefiner)
-            and isinstance(other._operation, ExprNode)
-            else _to_expr_node(str(other))
-        )
+        node_self = _operand_node(self_obj, defer_units=defer_units)
+        node_other = _operand_node(other, defer_units=defer_units)
 
         if direct_sense:
             left, right = node_self, node_other
@@ -1002,8 +1026,8 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
         species_string: str,
         species_object: Species | None,
         operation: Any = None,
-        unit_count_op: Any = 1,
-        unit_conc_op: Any = (1 / u.unit_registry_object.liter),
+        unit_count_op: Any = None,
+        unit_conc_op: Any = None,
         dimension: int | None = None,
         expression_variables: set[Any] | None = None,
         parameter_set: set[Any] | None = None,
@@ -1051,8 +1075,16 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
         self._count_in_expression = count_in_expression
         self._concentration_in_expression = concentration_in_expression
 
-        self._unit_count_op = unit_count_op
-        self._unit_conc_op = unit_conc_op
+        amount = (
+            1 * model_context.substance_unit
+            if model_context and model_context.substance_unit
+            else 1
+        )
+        volume = (
+            model_context.volume_unit if model_context else u.unit_registry_object.liter
+        )
+        self._unit_count_op = amount if unit_count_op is None else unit_count_op
+        self._unit_conc_op = amount / volume if unit_conc_op is None else unit_conc_op
 
         if self._concentration_in_model:
             self._unit_conc_op = None
@@ -1071,6 +1103,9 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
         return self._operation
 
     def __getattr__(self, item: str) -> Specific_Species_Operator:
+        # Python probes for special methods while copying Count/Concentration operands.
+        if item.startswith("__"):
+            raise AttributeError(item)
         return super().__getattr__(item)
 
     # Write string operation return and unit
@@ -1110,11 +1145,20 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
             _ctx = get_compilation_model_context()
         _time_u, _vol_u = _resolve_validation_units(_ctx)
 
+        amount_unit = _ctx.substance_unit if _ctx and _ctx.substance_unit else 1
         early = self._check_constant_expression_units(
-            operation, reaction_order, dimension, _time_u, _vol_u
+            operation, reaction_order, amount_unit, _time_u, _vol_u
         )
         if early is not None:
             return early
+
+        if self._expression_variables:
+            if not self._has_units:
+                # A bare unannotated SBML symbol denotes concentration. Explicit
+                # Count[...] still requests the compartment amount.
+                return self._render_sbml_rate(use_amounts=False), True
+            amount_rate = amount_unit / _time_u
+            return self._render_unit_rate(amount_rate, amount_rate / _vol_u)
 
         self._resolve_expression_mode(dimension, _time_u, _vol_u)
 
@@ -1129,7 +1173,7 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
         self,
         operation: str,
         reaction_order: int | None,
-        dimension: int,  # noqa: ARG002  # unused arg required by protocol
+        amount_unit: Any,
         _time_u: Any,
         _vol_u: Any,
     ) -> tuple[str, bool] | None:
@@ -1142,9 +1186,8 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
             and self._expression_variables == set()
             and reaction_order is not None
         ):
-            ur = u.unit_registry_object
-            count_target = ur.Quantity(1, 1 / _time_u)
-            conc_target = ur.Quantity(1, _vol_u ** (reaction_order - 1) / _time_u)
+            count_target = (amount_unit if reaction_order == 0 else 1) / _time_u
+            conc_target = (_vol_u / amount_unit) ** (reaction_order - 1) / _time_u
             if self._unit_count_op.is_compatible_with(count_target):  # pyright: ignore[reportAttributeAccessIssue]  # pint method
                 return operation, True
             if self._unit_conc_op.is_compatible_with(conc_target):  # pyright: ignore[reportAttributeAccessIssue]  # pint method
@@ -1198,6 +1241,52 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
                 "The rate must resolve to 1/[time] for counts "
                 "or 1/([time]*[volume]) for concentrations."
             )
+
+    def _render_unit_rate(
+        self, amount_rate: Any, concentration_rate: Any
+    ) -> tuple[str, bool]:
+        """Resolve the species inputs and the units of the whole rate independently."""
+        for use_amounts, result in (
+            (True, self._unit_count_op),
+            (False, self._unit_conc_op),
+        ):
+            if not isinstance(result, Quantity):
+                continue
+            per_volume = result.is_compatible_with(concentration_rate)
+            if not per_volume and not result.is_compatible_with(amount_rate):
+                continue
+            operation = self._render_sbml_rate(use_amounts=use_amounts)
+            return (f"({operation})*c1" if per_volume else operation), not per_volume
+        raise UnitError(
+            "A kinetic law must evaluate to amount/time or concentration/time. "
+            f"With amount inputs: {self._unit_count_op}. "
+            f"With concentration inputs: {self._unit_conc_op}."
+        )
+
+    def _render_sbml_rate(self, *, use_amounts: bool) -> str:
+        # The writer declares concentration-valued species for both ODEs and SSA.
+        if isinstance(self._operation, ExprNode):
+            ctx = RenderContext(
+                count_in_model=False,
+                concentration_in_model=True,
+                count_in_expression=use_amounts,
+                concentration_in_expression=not use_amounts,
+            )
+            return _render_resolved(self._operation, self._expression_variables, ctx)
+
+        # Replace legacy reference tokens once so the species inside a newly
+        # inserted amount expression cannot be rewritten a second time.
+        replacements = {}
+        for variable in self._expression_variables:
+            name = variable.species_string
+            replacements[name] = f"({name}*c1)" if use_amounts else name
+            replacements[COUNT_PREFIX + name] = f"({name}*c1)"
+            replacements[CONCENTRATION_PREFIX + name] = name
+        return re.sub(
+            r"(?:\$(?:count|concentration)\$)?[A-Za-z_][A-Za-z_0-9]*",
+            lambda m: replacements.get(m[0], m[0]),
+            str(self._operation),
+        )
 
     def _convert_ast_path(self) -> str:
         """Resolve expression via AST node tree."""
@@ -1434,6 +1523,7 @@ class _Count_Base:  # noqa: N801  # legacy DSL public API name
 
         try:
             result = _copy.copy(item)
+            result._unit_conc_op = result._unit_count_op
             for v in result._expression_variables:
                 if isinstance(result._operation, ExprNode):
                     result._operation = _set_species_mode_in_tree(
@@ -1461,6 +1551,7 @@ class _Conc_Base:  # noqa: N801  # legacy DSL public API name
 
         try:
             result = _copy.copy(item)
+            result._unit_count_op = result._unit_conc_op
             for v in result._expression_variables:
                 if isinstance(result._operation, ExprNode):
                     result._operation = _set_species_mode_in_tree(

@@ -7,6 +7,8 @@ from typing import Any
 
 import pytest
 
+from mobspy.species_names import normalize_species_key
+
 
 @pytest.fixture(autouse=True)
 def _clear_registry() -> Generator[None, None, None]:
@@ -53,11 +55,6 @@ class CompiledModelAssertions:
         self._sim = simulation
         assert simulation._is_compiled, "Simulation must be compiled first"
 
-    @staticmethod
-    def _normalize(name: str) -> str:
-        """Convert user-facing dot notation to internal ``_dot_`` format."""
-        return name.replace(".", "_dot_")
-
     @property
     def species(self) -> dict[str, int | float]:
         """Return the species_for_sbml dict (internal ``_dot_`` keys)."""
@@ -82,7 +79,7 @@ class CompiledModelAssertions:
         Accepts both internal (``_dot_``) and user-facing (``.``) formats.
         """
         for name in names:
-            key = self._normalize(name)
+            key = normalize_species_key(name)
             assert key in self.species, (
                 f"Species '{name}' not found. Available: {sorted(self.species.keys())}"
             )
@@ -93,7 +90,7 @@ class CompiledModelAssertions:
         Accepts both internal (``_dot_``) and user-facing (``.``) formats.
         """
         self.has_species(name)
-        key = self._normalize(name)
+        key = normalize_species_key(name)
         actual = self.species[key]
         assert actual == expected, (
             f"Species '{name}' count: expected {expected}, got {actual}"
@@ -114,7 +111,7 @@ class CompiledModelAssertions:
 
         Accepts both internal (``_dot_``) and user-facing (``.``) formats.
         """
-        key = self._normalize(species_name)
+        key = normalize_species_key(species_name)
         for rxn in self.reactions.values():
             for _, spe in rxn.reactants:
                 if key in spe:
@@ -130,7 +127,7 @@ class CompiledModelAssertions:
 
         Accepts both internal (``_dot_``) and user-facing (``.``) formats.
         """
-        normalized = self._normalize(substring)
+        normalized = normalize_species_key(substring)
         for rxn in self.reactions.values():
             if substring in rxn.kinetics or normalized in rxn.kinetics:
                 return

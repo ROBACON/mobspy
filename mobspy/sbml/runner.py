@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterator
 from copy import deepcopy
 from threading import RLock
 from typing import TYPE_CHECKING, Any
 
 from joblib import Parallel, delayed
+from scipy.constants import N_A
 
 import mobspy.sbml.builder as sbml_builder
 from mobspy.constants import END_FLAG_SPECIES_NAME
@@ -25,6 +27,23 @@ if TYPE_CHECKING:
 _logger = get_logger(__name__)
 basico = ipm_LazyImporter("basico")
 _copasi_lock = RLock()
+
+
+@contextlib.contextmanager
+def copasi_model(sbml: str) -> Iterator[Any]:
+    """Load SBML with the particle-to-mole conversion used by MobsPy."""
+    # COPASI keeps a process-wide registry. Hold the lock through cleanup.
+    with _copasi_lock:
+        model = basico.model_io.load_model_from_string(sbml)
+        try:
+            native = model.getModel()
+            # Preserve the physical concentrations declared in the SBML.
+            native.setAvogadro(N_A, basico.COPASI.CCore.Framework_Concentration)
+            yield model
+        finally:
+            if model is not None:
+                with contextlib.suppress(Exception):
+                    basico.model_io.remove_datamodel(model)
 
 
 def simulate(
@@ -46,23 +65,25 @@ def job_execution(
     def __single_run(packed: int) -> dict[str, list[float]]:
         i = packed
 
-        run_models = deepcopy(models)
         added_data: dict[str, list[float]] = {}
         reformatted_data: dict[str, list[float]] = {}
-        for j, (sim_par, model) in enumerate(zip(params, run_models, strict=True)):
-            # Generate SBML here
+        for j, (sim_par, template) in enumerate(zip(params, models, strict=True)):
+            # Keep each stage's seed private to this repetition and its restarts.
+            model = deepcopy(template)
             if j > 0:
-                prev_mc = getattr(run_models[j - 1], "model_context", None)
+                prev_mc = getattr(models[j - 1], "model_context", None)
                 sbml_str = __sbml_new_initial_values(
                     reformatted_data,
                     model,
                     sim_par,
-                    new_model=True,
+                    previous_stage=params[j - 1],
                     source_model_context=prev_mc,
                 )
             else:
                 sbml_str = __sbml_new_initial_values({}, model, sim_par)
 
+            # Use the same compartment size as the SBML writer.
+            volume = model.parameters_for_sbml.get("volume", (1.0, ""))[0]
             end_condition_not_satisfied = True
             if sim_par.conditional_duration is not None:
                 duration = sim_par.conditional_duration
@@ -70,43 +91,31 @@ def job_execution(
                 duration = sim_par.duration
 
             while end_condition_not_satisfied:
-                # BasiCO/COPASI manage a process-wide data-model registry.
-                # Keep its complete lifecycle together across concurrent runs.
-                with _copasi_lock:
-                    basico_model = basico.model_io.load_model_from_string(sbml_str)
-                    try:
-                        data = __run_time_course(basico_model, duration, sim_par, i)
-                    finally:
-                        if basico_model is not None:
-                            with contextlib.suppress(Exception):
-                                basico.model_io.remove_datamodel(basico_model)
+                with copasi_model(sbml_str) as basico_model:
+                    data = __run_time_course(basico_model, duration, sim_par, i)
 
-                reformatted_data = reformat_time_series(data)
-
-                if sim_par.conditional_duration is not None:
-                    if reformatted_data[END_FLAG_SPECIES_NAME][-1] > 0:
-                        reformatted_data = __filter_condition_event_time_data(
-                            reformatted_data
-                        )
-                        end_condition_not_satisfied = False
-                    else:
-                        sbml_str = __sbml_new_initial_values(
-                            reformatted_data, model, sim_par
-                        )
-                        duration = 2 * duration
-                else:
+                reported = reformat_time_series(data)
+                if sim_par.conditional_duration is None:
+                    end_condition_not_satisfied = False
+                elif reported[END_FLAG_SPECIES_NAME][-1] > 0:
+                    reported = __filter_condition_event_time_data(reported)
                     end_condition_not_satisfied = False
 
                 reformatted_data = __remap_species(
-                    reformatted_data,
+                    reported,
                     model.mappings,
                     {
-                        name: amount / sim_par.volume
+                        name: amount / volume
                         for name, amount in model.species_for_sbml.items()
                     },
                 )
+                if end_condition_not_satisfied:
+                    # Seed the next chunk only after reconstructing the one just run.
+                    sbml_str = __sbml_new_initial_values(reported, model, sim_par)
+                    duration *= 2
+
                 normalized = normalize_time_series(
-                    reformatted_data, model.model_context, run_models[0].model_context
+                    reformatted_data, model.model_context, models[0].model_context
                 )
                 added_data = __add_simulations_data(added_data, normalized)
 
@@ -195,10 +204,11 @@ def __sbml_new_initial_values(
     data: dict[str, list[float]],
     model: CompiledModelDict,
     sim_para: RunSettings,
-    new_model: bool = False,
+    previous_stage: RunSettings | None = None,
     source_model_context: Any = None,
 ) -> str:
-    species_for_sbml = dict(model.species_for_sbml)
+    """Update this stage's private seed and serialize the same amounts to SBML."""
+    species_for_sbml = model.species_for_sbml
 
     # BasiCO returns concentrations (amount/volume) when
     # hasOnlySubstanceUnits=False. Multiply by compartment volume
@@ -209,7 +219,17 @@ def __sbml_new_initial_values(
     source = source_model_context or model.model_context
     _vol = source.resolved_volume_magnitude if source is not None else sim_para.volume
 
-    check_list = ["stochastic", "directmethod"]
+    target_method = sim_para.simulation_method.lower()
+    # Conditional restarts continue the current stage.
+    previous_method = (previous_stage or sim_para).simulation_method.lower()
+    target_uses_items = (
+        model.model_context is None or model.model_context.substance_unit is None
+    )
+    recover_integer = target_uses_items and previous_method in {
+        "stochastic",
+        "directmethod",
+        "tauleap",
+    }
     for key in data:
         if key == "Time":
             continue
@@ -223,8 +243,12 @@ def __sbml_new_initial_values(
             final_val = list(data[key])[-1] * _vol
             if source_model_context is not None and model.model_context is not None:
                 final_val *= amount_factor(source_model_context, model.model_context)
-            if sim_para.simulation_method.lower() in check_list:
-                species_for_sbml[sbml_key] = int(final_val)
+            if target_uses_items and target_method in {"stochastic", "directmethod"}:
+                # A discrete item count can return just below its integer after
+                # converting back from concentration.
+                species_for_sbml[sbml_key] = (
+                    round(final_val) if recover_integer else int(final_val)
+                )
             else:
                 species_for_sbml[sbml_key] = final_val
         except KeyError:
@@ -234,7 +258,7 @@ def __sbml_new_initial_values(
                 sbml_key,
             )
 
-    if new_model and END_FLAG_SPECIES_NAME in species_for_sbml:
+    if previous_stage is not None and END_FLAG_SPECIES_NAME in species_for_sbml:
         species_for_sbml[END_FLAG_SPECIES_NAME] = 0
 
     # Extract model_context if available (for proper SBML unit declarations)

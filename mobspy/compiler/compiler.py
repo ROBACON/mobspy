@@ -56,6 +56,7 @@ from mobspy.dsl.mobspy_parameters import (
 from mobspy.dsl.species_constructors import EndFlagSpecies
 from mobspy.exceptions import CompilationError
 from mobspy.mobspy_logging import get_logger
+from mobspy.species_names import display_expression, display_species
 from mobspy.types import (
     CompilationContext,
     CompilerResult,
@@ -507,7 +508,14 @@ def _build_species_and_mappings(
                 base=species_string[0],
                 characteristics=tuple(species_string[1:]),
             )
-            species_for_sbml[sid.to_sbml_id()] = 0
+            sbml_id = sid.to_sbml_id()
+            decoded = ConcreteSpeciesId.from_sbml_id(sbml_id)
+            if decoded != sid:
+                raise CompilationError(
+                    f"Species {sid} cannot round-trip through the SBML identifier "
+                    f"{sbml_id!r}, which decodes as {decoded}."
+                )
+            species_for_sbml[sbml_id] = 0
 
     return species_for_sbml, mappings_for_sbml
 
@@ -568,12 +576,16 @@ def _apply_count_to_species(
             quantity, ctx.volume, ctx.dimension, model_context=ctx.model_context
         )
     )
+    uses_items = ctx.model_context is None or not ctx.model_context.substance_is_molar
+    if (
+        uses_items
+        and isinstance(temp_count, float)
+        and ctx.type_of_model != "deterministic"
+    ):
+        _logger.warning("The stochastic simulation truncates fractional item counts")
+        temp_count = int(temp_count)
     for spe_str in species_strings:
-        if isinstance(temp_count, float) and ctx.type_of_model != "deterministic":
-            _logger.warning("The stochastic simulation rounds floats to integers")
-            acc.species_for_sbml[spe_str] = int(temp_count)
-        else:
-            acc.species_for_sbml[spe_str] = temp_count
+        acc.species_for_sbml[spe_str] = temp_count
         acc.assigned_species.append(spe_str)
 
 
@@ -727,11 +739,6 @@ def _build_assignments(
     )
 
 
-def _display_species(sbml_id: str) -> str:
-    """Convert an SBML species ID to human-readable dotted form."""
-    return ConcreteSpeciesId.from_sbml_id(sbml_id).to_display()
-
-
 def _generate_model_string(  # noqa: PLR0913  # complex function signature
     species_for_sbml: SpeciesForSbml,
     mappings_for_sbml: MappingsForSbml,
@@ -746,7 +753,7 @@ def _generate_model_string(  # noqa: PLR0913  # complex function signature
 
     model_str += "Species\n"
     for spe in sorted(species_for_sbml):
-        model_str += _display_species(spe) + "," + str(species_for_sbml[spe]) + "\n"
+        model_str += display_species(spe) + "," + str(species_for_sbml[spe]) + "\n"
 
     model_str += "\nMappings\n"
     for map_key in sorted(mappings_for_sbml):
@@ -769,7 +776,7 @@ def _generate_model_string(  # noqa: PLR0913  # complex function signature
         k: v for k, v in reactions_for_sbml.items() if "phantom" not in k
     }
     reaction_alpha = [
-        str(x[1]).replace(DOT_SEPARATOR, ".")
+        display_expression(str(x[1]))
         for x in sorted(visible_reactions.items(), key=lambda x: str(x[1]))
     ]
     for i, reac in enumerate(reaction_alpha):
@@ -779,9 +786,7 @@ def _generate_model_string(  # noqa: PLR0913  # complex function signature
         model_str += "\nEvents\n"
         list_to_sort = sorted(str(events_for_sbml[key]) for key in events_for_sbml)
         for i, event_str in enumerate(list_to_sort):
-            model_str += ("event_" + str(i) + "," + event_str + "\n").replace(
-                DOT_SEPARATOR, "."
-            )
+            model_str += display_expression("event_" + str(i) + "," + event_str + "\n")
 
     if assignments_for_sbml:
         model_str += "\nAssignments\n"
@@ -789,8 +794,8 @@ def _generate_model_string(  # noqa: PLR0913  # complex function signature
             str(assignments_for_sbml[key]) for key in assignments_for_sbml
         )
         for i, asgn_str in enumerate(list_to_sort):
-            model_str += ("assignment_" + str(i) + "," + asgn_str + "\n").replace(
-                DOT_SEPARATOR, "."
+            model_str += display_expression(
+                "assignment_" + str(i) + "," + asgn_str + "\n"
             )
 
     return model_str

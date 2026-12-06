@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mobspy.constants import DOT_SEPARATOR, NULL_SPECIES
+from mobspy.constants import NULL_SPECIES
 from mobspy.exceptions import CompilationError
+from mobspy.species_names import decode_species, display_species
 
 if TYPE_CHECKING:
     from mobspy.dsl.species import Species
@@ -84,7 +85,7 @@ class Bool_Override:  # noqa: N801  # legacy DSL public API name
         if self.species_string == NULL_SPECIES:
             return False
 
-        species_string_split = self.species_string.split(DOT_SEPARATOR)[1:]
+        species_string_split = decode_species(self.species_string)[1:]
         if all(char in species_string_split for char in self._stocked_characteristics):
             to_return_boolean = True
         else:
@@ -184,10 +185,10 @@ class Specific_Species_Operator(Bool_Override):  # noqa: N801  # legacy API name
         """
         Returns: The characteristics of the species in this given state
         """
-        return set(self.species_string.split(DOT_SEPARATOR)[1:])
+        return set(decode_species(self.species_string)[1:])
 
     def get_state(self) -> str:
         """
         Returns: the string of a state with dots instead of _dot_
         """
-        return self.species_string.replace(DOT_SEPARATOR, ".")
+        return display_species(self.species_string)

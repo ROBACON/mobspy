@@ -70,6 +70,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.validate.outputs.sha }}
+      run_slow: true
 
   publish-pypi:
     needs: [validate, ci]

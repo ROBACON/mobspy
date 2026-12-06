@@ -14,8 +14,8 @@ import sys
 import traceback
 from typing import Any
 
-from mobspy.constants import DOT_SEPARATOR
 from mobspy.exceptions import MobsPyError
+from mobspy.species_names import display_expression
 
 
 class ColoredFormatter(logging.Formatter):
@@ -83,7 +83,7 @@ class MobsPyLogger:
         Returns:
             Formatted message
         """
-        return str(message).replace(DOT_SEPARATOR, ".")
+        return display_expression(str(message))
 
     def set_log_level(self, level: int | str) -> None:
         """

@@ -179,8 +179,9 @@ class SimulationResults:
     def __getitem__(self, item: _GetItemKey) -> Any:
         """Implement run retrieval using a meta-species object.
 
-        Returns one run if there is only one time-series and
-        returns multiple runs if there are multiple time series.
+        A species query returns a list of trajectories. A (query, index)
+        pair selects exactly one trajectory, keeping the outer list. The
+        first-run view (fres) unwraps that list.
         """
         if isinstance(item, str) and item == "runs":
             raise ValidationError(
@@ -198,7 +199,8 @@ class SimulationResults:
         if isinstance(item, int):
             return self.ts_data[item]
 
-        to_return = self._resolve_item(item, series_index)
+        runs = self.ts_data if series_index is None else [self.ts_data[series_index]]
+        to_return = [self._query_run(run, item) for run in runs]
 
         if not self.fres:
             return to_return
@@ -214,90 +216,51 @@ class SimulationResults:
             )
         return item[0], item[1]
 
-    def _resolve_item(
-        self,
-        item: str | Species | Reacting_Species,
-        series_index: int | None,
-    ) -> list[Any]:
-        """Dispatch retrieval by item type."""
-        if isinstance(item, str):
-            return self._resolve_str_item(item, series_index)
-        if isinstance(item, Species):
-            return self._resolve_species_item(item, series_index)
-        if isinstance(item, Reacting_Species):
-            return self._resolve_reacting_species_item(item, series_index)
-        return []
-
-    def _resolve_str_item(self, item: str, series_index: int | None) -> list[Any]:
-        """Retrieve data for a string key."""
-        try:
-            return [ts[item] for ts in self.ts_data]
-        except KeyError:
-            if series_index is None:
-                return [
-                    self._sum_reacting_species_data(item, i) for i in range(len(self))
-                ]
-            return [self._sum_reacting_species_data(item, series_index)]
-
-    def _resolve_species_item(
-        self, item: Species, series_index: int | None
-    ) -> list[Any]:
-        """Retrieve data for a Species key."""
-        if series_index is None:
-            return [ts[item.get_name()] for ts in self.ts_data]
-        return [self._sum_reacting_species_data(item.get_name(), series_index)]
-
-    def _resolve_reacting_species_item(
-        self, item: Reacting_Species, series_index: int | None
-    ) -> list[Any]:
-        """Retrieve data for a Reacting_Species key."""
-        if series_index is None:
-            return [self._sum_reacting_species_data(item, i) for i in range(len(self))]
-        return [self._sum_reacting_species_data(item, series_index)]
-
-    def _sum_reacting_species_data(
-        self, item: str | Species | Reacting_Species, ts_index: int
+    @staticmethod
+    def _query_run(
+        run: dict[str, list[float]], item: str | Species | Reacting_Species
     ) -> list[float]:
-        """
-        Maps meta-species according to characteristics.
-        Ex: A.a1 = A.a1.b1 + A.a1.b2 + A.a1.b3
-
-        Args:
-            item: Meta-species object or string to be retrieved.
-
-        :ts_index: Index of the time series to perform the sum
-        """
-
-        def _sum_element_by_element(l1: list[float], l2: list[float]) -> list[float]:
-            rt: list[float] = []
-            for e1, e2 in zip(l1, l2, strict=True):
-                rt.append(e1 + e2)
-            return rt
-
-        time_series = self.ts_data[ts_index]
-        to_return: list[float] = [0.0 for _ in range(len(time_series["Time"]))]
-
-        found_flag = False
+        """Resolve exact and partial queries within a single run."""
+        terms: list[tuple[str | None, set[str]]]
         if isinstance(item, Reacting_Species):
-            for reactant in item.list_of_reactants:
-                for key in time_series:
-                    reactant_name = reactant["object"].get_name()
-                    reactant_full_name = reactant["characteristics"].union(
-                        [reactant_name]
-                    )
-                    if reactant_full_name.issubset(set(key.split("."))):
-                        to_return = _sum_element_by_element(to_return, time_series[key])
-                        found_flag = True
-        elif isinstance(item, str):
-            for key in time_series:
-                if set(item.split(".")).issubset(set(key.split("."))):
-                    to_return = _sum_element_by_element(to_return, time_series[key])
-                    found_flag = True
+            terms = [
+                (entry["object"].get_name(), entry["characteristics"])
+                for entry in item.list_of_reactants
+            ]
+        else:
+            name = item if isinstance(item, str) else item.get_name()
+            if name in run:
+                return run[name]
+            family, *labels = name.split(".")
+            if (
+                isinstance(item, str)
+                and family not in run
+                and not any(key.startswith(family + ".") for key in run)
+            ):
+                # A string may also query characteristics without naming a family.
+                terms = [(None, {family, *labels})]
+            else:
+                terms = [(family, set(labels))]
 
-        if not found_flag:
+        columns = []
+        for family_name, required in terms:
+            if not required and family_name is not None and family_name in run:
+                columns.append(run[family_name])
+                continue
+            for key, values in run.items():
+                base, *labels = key.split(".")
+                if not labels or (family_name is not None and family_name != base):
+                    continue
+                tokens = labels if family_name is not None else [base, *labels]
+                if required.issubset(tokens):
+                    columns.append(values)
+
+        if not columns:
             raise ValidationError(f"{item} was not found in data")
-
-        return to_return
+        totals = [0.0] * len(run["Time"])
+        for column in columns:
+            totals = [a + b for a, b in zip(totals, column, strict=True)]
+        return totals
 
     def __iter__(self) -> Iterator[Any]:
         if not self.fres:

@@ -220,6 +220,20 @@ class TestConcreteSpeciesId:
         parsed = ConcreteSpeciesId.from_sbml_id(sbml_str)
         assert parsed == original
 
+    @pytest.mark.parametrize(
+        ("family", "labels"),
+        [
+            ("A", ("a_dot_b", "_u", "_s")),
+            ("A_dot", ("x", "tail_")),
+            ("MobsPy", ("0_x",)),
+            ("Thing", ("a", "dot_b")),
+            ("Thing", ("a_dot", "b")),
+        ],
+    )
+    def test_reserved_delimiters(self, family, labels):
+        sid = ConcreteSpeciesId(family, labels)
+        assert ConcreteSpeciesId.from_sbml_id(sid.to_sbml_id()) == sid
+
     def test_frozen(self) -> None:
         sid = ConcreteSpeciesId("A", ("x",))
         with pytest.raises(AttributeError):

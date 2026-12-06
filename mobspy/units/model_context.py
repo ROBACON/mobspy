@@ -243,87 +243,66 @@ class ModelUnitContext:
     # Conversion methods
     # ------------------------------------------------------------------
 
-    def convert_rate(  # noqa: PLR0911  # complex DSL method with multiple return paths
+    def _rate_units(self, quantity: Quantity, order: int) -> tuple[Any, float, bool]:
+        """Resolve the coefficient basis before discarding its declared dimensions."""
+        power = order - 1
+        molar = "[substance]" in quantity.dimensionality
+        amount_unit = self.substance_unit or _ur.mole
+        declared_amount = amount_unit if molar else _ur.dimensionless
+        amount_rate = declared_amount / self.time_unit
+        # Inverse time means a law on particle numbers. An explicit
+        # amount/time is a direct extent rate only for a zero-order source.
+        per_count = quantity.is_compatible_with(1 / self.time_unit) or (
+            order == 0 and quantity.is_compatible_with(amount_rate)
+        )
+        target = (
+            amount_rate
+            if per_count
+            else (self.volume_unit / declared_amount) ** power / self.time_unit
+        )
+        if not quantity.is_compatible_with(target):
+            raise UnitError(
+                f"Invalid mass-action coefficient {quantity.units} "
+                f"for reaction order {order}. "
+                f"Expected (volume/amount)^{power}/time or a particle rate in 1/time"
+                + (" or amount/time." if order == 0 else ".")
+            )
+
+        # A missing substance dimension denotes particles. A parameter is
+        # already bound in native units for all its *explicit* dimensions.
+        implicit_factor = 1.0
+        if not molar and self.substance_unit is not None and power != 0:
+            particles_per_amount = float((1 * amount_unit).to("mole").magnitude) * N_A
+            implicit_factor = particles_per_amount**power
+        return target, implicit_factor, per_count
+
+    def convert_rate(
         self,
         quantity: int | float | Quantity,
         reaction_order: int,
         dimension: int | None = None,
     ) -> tuple[float | int | Any, int, bool]:
-        """Convert a rate constant to model units.
-
-        Returns (magnitude, dimension, is_count) matching the signature
-        of unit_handler.convert_rate().
-        """
+        """Convert a scalar kinetic coefficient to the native model units."""
         if dimension is None:
             dimension = self.dimension
-
         if not isinstance(quantity, Quantity):
             return quantity, dimension, False
 
         quantity = self._to_plain_quantity(quantity)
-        volume_power = reaction_order - 1
-        dim_dict = dict(quantity.dimensionality)
-        has_time = "[time]" in dim_dict
-        has_substance = "[substance]" in dim_dict
-        has_length = "[length]" in dim_dict
+        target, factor, per_count = self._rate_units(quantity, reaction_order)
+        if self.substance_unit is None and "[substance]" in quantity.dimensionality:
+            factor *= N_A ** (1 - reaction_order)
+        magnitude = quantity.to(target).magnitude * factor
+        return magnitude, dimension, per_count
 
-        try:
-            if has_time and not has_substance and not has_length:
-                # Pure 1/[time] rate (count-based, order 0 or 1)
-                target = 1 / self.time_unit
-                converted = quantity.to(target)
-                return converted.magnitude, dimension, True
-
-            if has_substance and not has_length:
-                # [substance]/[time] rate (e.g. mol/s)
-                if self.substance_is_molar:
-                    if self.substance_unit is None:
-                        raise UnitError(
-                            "substance_unit is required for molar rate conversion"
-                        )
-                    target = self.substance_unit / self.time_unit
-                    converted = quantity.to(target)
-                    return converted.magnitude, dimension, True
-                # Convert to moles/time_unit then multiply by N_A for counts
-                target = _ur.mole / self.time_unit
-                converted = quantity.to(target)
-                return converted.magnitude * N_A, dimension, True
-
-            if has_substance:
-                # Concentration rate with moles: [length]^n/([substance]^m*[time])
-                if self.substance_is_molar:
-                    if self.substance_unit is None:
-                        raise UnitError(
-                            "substance_unit is required for "
-                            "molar concentration rate conversion"
-                        )
-                    target = self.volume_unit**volume_power / (
-                        self.substance_unit**volume_power * self.time_unit
-                    )
-                    converted = quantity.to(target)
-                    return converted.magnitude, dimension, False
-                # Convert substance to moles then to counts via N_A
-                target = self.volume_unit**volume_power / (
-                    _ur.mole**volume_power * self.time_unit
-                )
-                converted = quantity.to(target)
-                return (
-                    converted.magnitude / (N_A**volume_power),
-                    dimension,
-                    False,
-                )
-
-            # [length]^n/[time] concentration rate (no substance)
-            target = self.volume_unit**volume_power / self.time_unit
-            converted = quantity.to(target)
-            return converted.magnitude, dimension, False
-
-        except (DimensionalityError, TypeError, ValueError) as e:
-            raise UnitError(
-                str(e) + "\n"
-                f"Problem converting rate {quantity}\n"
-                f"Is the rate in the form [volume]**{volume_power}/[time]?"
-            ) from e
+    def symbolic_rate(
+        self, expression: str, units: Quantity, order: int
+    ) -> tuple[str, bool]:
+        """Validate a symbolic coefficient at its use site, after parameter binding."""
+        _, factor, per_count = self._rate_units(self._to_plain_quantity(units), order)
+        if factor != 1:
+            expression = f"({expression} * {factor})"
+        return expression, per_count
 
     def convert_counts(  # noqa: PLR0911  # many returns
         self,

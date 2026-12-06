@@ -55,6 +55,7 @@ from mobspy.dsl.species_utils import (
 )
 from mobspy.exceptions import ReactionError, ValidationError
 from mobspy.mobspy_logging import get_logger
+from mobspy.species_names import decode_species
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -487,7 +488,7 @@ class Species(lop_SpeciesComparator, Assignment_Opp_Imp):
 
     def _extract_characteristic(self, quantity: me_Specific_Species_Operator) -> str:
         """Find and return matching characteristic, or raise."""
-        for cha in str(quantity).split(DOT_SEPARATOR)[1:]:
+        for cha in decode_species(str(quantity))[1:]:
             if cha in self._characteristics:
                 return cha
         raise ReactionError(f"{quantity} contains no characteristics from {self._name}")

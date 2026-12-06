@@ -120,6 +120,22 @@ class TestCharacteristicStructure:
         # red >> blue expands to 2 reactions (big and small variants)
         m.has_n_reactions(2)
 
+    def test_unambiguous_identifier_with_dot_prefix(self) -> None:
+        First, Second = BaseSpecies(["First", "Second"])
+        First.a
+        First.amber
+        Second.b
+        Second.dot_b
+        Thing = First * Second
+        First.a >> First.amber @ 2
+        sim = Simulation(Thing)
+        sim.compile(verbose=False)
+        model = CompiledModelAssertions(sim)
+        model.has_species(
+            "Thing.a.b", "Thing.a.dot_b", "Thing.amber.b", "Thing.amber.dot_b"
+        )
+        model.has_n_reactions(2)
+
     def test_all_operator_counts(self) -> None:
         A = BaseSpecies(["A"])
         A.x

@@ -23,6 +23,7 @@ from mobspy.constants import ALL_CHAR, DOT_SEPARATOR, SET_SPECIES_PREFIX
 from mobspy.dsl.reactions import Reactions
 from mobspy.dsl.species import Species
 from mobspy.exceptions import ReactionError
+from mobspy.species_names import encode_species
 
 _REVERSIBLE_RATE_PAIR_LEN = 2
 
@@ -110,18 +111,11 @@ class __Operator_Base:  # noqa: N801  # legacy DSL public API name
             i = species_object.get_index_from_reference_dict(obj)
             species_to_return_list[i] = characteristic
 
-        species_to_return: str | tuple[str, float]
-        if isinstance(species_to_return_list[-1], str):
-            species_to_return = DOT_SEPARATOR.join(species_to_return_list)
-        elif isinstance(species_to_return_list[-1], float):
-            species_to_return = (
-                DOT_SEPARATOR.join(species_to_return_list[:-1]),
-                species_to_return_list[-1],
-            )
-        else:
-            species_to_return = DOT_SEPARATOR.join(species_to_return_list)
-
-        return species_to_return
+        if isinstance(species_to_return_list[-1], float):
+            return encode_species(species_to_return_list[:-1]), species_to_return_list[
+                -1
+            ]
+        return encode_species(species_to_return_list)
 
     @staticmethod
     def find_all_string_references_to_born_species(

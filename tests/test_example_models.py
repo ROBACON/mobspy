@@ -36,7 +36,7 @@ def test_example_model(model_path: Path, tmp_path: Path) -> None:
         "PLOTLY_RENDERER": "json",
         "PYTHONHASHSEED": "0",
     }
-    # The full 50-by-50 XOR parameter sweep takes about two minutes locally.
+    # Allow extra time for the full 50-by-50 XOR parameter sweep.
     timeout = 600 if model_path.name == "Logical_XOR_Gate.py" else 120
     result = subprocess.run(
         [sys.executable, "-I", str(script)],

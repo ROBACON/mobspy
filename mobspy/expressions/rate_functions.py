@@ -10,7 +10,7 @@ Handles rate_assignment to the reactions:
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pint import Quantity
 
@@ -36,9 +36,7 @@ from mobspy.expressions.nodes import ExprNode
 from mobspy.mobspy_logging import get_logger
 from mobspy.types import CompilationContext
 from mobspy.units.handler import convert_rate as uh_convert_rate
-
-if TYPE_CHECKING:
-    from mobspy.units.model_context import ModelUnitContext
+from mobspy.units.model_context import ModelUnitContext
 
 _logger = get_logger(__name__)
 
@@ -81,7 +79,7 @@ def extract_reaction_rate(  # noqa: PLR0913  # complex function signature
     parameter_exist = ctx.parameter_exist
 
     if isinstance(reaction_rate_function, (int, float, Quantity)):
-        reaction_rate_function, dimension, _is_count = uh_convert_rate(
+        reaction_rate_function, dimension, is_count = uh_convert_rate(
             reaction_rate_function,
             len(reactant_string_list),
             dimension,
@@ -93,15 +91,15 @@ def extract_reaction_rate(  # noqa: PLR0913  # complex function signature
         reaction_rate_string = basic_kinetics_string(
             reactant_string_list,
             reaction_rate_function,  # pyright: ignore[reportArgumentType]
+            is_count=is_count,
         )
 
     elif isinstance(reaction_rate_function, mbe_ExpressionDefiner) and parameter_exist:
         parameters_in_reaction = parameters_in_reaction.union(
             reaction_rate_function._parameter_set
         )
-        reaction_rate_string = basic_kinetics_string(
-            reactant_string_list,
-            reaction_rate_function,
+        reaction_rate_string = _symbolic_kinetics(
+            reactant_string_list, reaction_rate_function, model_context
         )
 
     elif function_rate_arguments is not None:
@@ -160,7 +158,6 @@ def _process_callable_rate(  # noqa: PLR0913  # complex function signature
     """Process a callable rate function and return (rate_string, parameters)."""
     dimension = ctx.dimension
     model_context = ctx.model_context
-    skip_check = ctx.skip_expression_check
 
     # Expression mode is already active here via the surrounding
     # ``Unit_Context_Setter`` in reaction expansion, so bare Species inside the
@@ -175,7 +172,7 @@ def _process_callable_rate(  # noqa: PLR0913  # complex function signature
     )
     rate = reaction_rate_function(**arguments)  # type: ignore[operator, misc]
 
-    rate, dimension, _is_count = uh_convert_rate(
+    rate, dimension, is_count = uh_convert_rate(
         rate,
         len(reactant_string_list),
         dimension,
@@ -189,6 +186,7 @@ def _process_callable_rate(  # noqa: PLR0913  # complex function signature
         reaction_rate_string = basic_kinetics_string(
             reactant_string_list,
             rate,
+            is_count=is_count,
         )
     elif isinstance(rate, str):
         reaction_rate_string = rate.replace("$", "")
@@ -197,14 +195,12 @@ def _process_callable_rate(  # noqa: PLR0913  # complex function signature
             rate,
             reactant_string_list,
             parameters_in_reaction,
-            dimension,
-            skip_check,
+            ctx,
         )
     elif isinstance(rate, mp_Mobspy_Parameter):
         parameters_in_reaction.add(rate)
-        reaction_rate_string = basic_kinetics_string(
-            reactant_string_list,
-            str(rate),
+        reaction_rate_string = _symbolic_kinetics(
+            reactant_string_list, rate, model_context
         )
     elif isinstance(rate, ExprNode):
         reaction_rate_string = rate.render()
@@ -227,47 +223,59 @@ def _process_expression_rate(
     rate: mbe_MobsPyExpression,
     reactant_string_list: list[str],
     parameters_in_reaction: set[mp_Mobspy_Parameter],
-    dimension: int | None,
-    skip_check: bool,
+    ctx: CompilationContext,
 ) -> tuple[str, set[mp_Mobspy_Parameter]]:
     """Convert a MobsPyExpression rate to a string."""
     if len(rate._expression_variables) > 0:
         reaction_rate_string, _ = rate.generate_string_operation(
-            skip_check=skip_check,
-            dimension=dimension,
+            skip_check=ctx.skip_expression_check,
+            dimension=ctx.dimension,
         )
-        parameters_in_reaction = parameters_in_reaction.union(rate._parameter_set)
     else:
-        rate_for_mass_action, _is_count = rate.generate_string_operation(
-            reaction_order=len(reactant_string_list),
-            dimension=dimension,
-            skip_check=skip_check,
+        reaction_rate_string = _symbolic_kinetics(
+            reactant_string_list, rate, ctx.model_context
         )
-        parameters_in_reaction = parameters_in_reaction.union(rate._parameter_set)
-        reaction_rate_string = basic_kinetics_string(
-            reactant_string_list,
-            rate_for_mass_action,
+    return reaction_rate_string, parameters_in_reaction.union(rate._parameter_set)
+
+
+def _symbolic_kinetics(
+    reactants: list[str],
+    rate: mbe_ExpressionDefiner,
+    model_context: ModelUnitContext | None,
+) -> str:
+    coefficient = str(rate)
+    is_count = False
+    if isinstance(rate._unit_count_op, Quantity) and not rate._expression_variables:
+        context = model_context or ModelUnitContext()
+        coefficient, is_count = context.symbolic_rate(
+            coefficient, rate._unit_count_op, len(reactants)
         )
-    return reaction_rate_string, parameters_in_reaction
+    return basic_kinetics_string(reactants, coefficient, is_count=is_count)
 
 
 def basic_kinetics_string(
     reactants: list[str],
     reaction_rate: int | float | str | mbe_ExpressionDefiner,
+    *,
+    is_count: bool = False,
 ) -> str:
     """Construct mass-action kinetics string.
 
     Species symbols are concentrations (SBML hasOnlySubstanceUnits=False).
-    The kinetic law must produce extent/time, so we always multiply by
-    compartment volume ``c1``. COPASI auto-corrects for stochastic runs.
+    Concentration-based laws gain a factor of compartment volume ``c1``.
+    A zero-order source given in amount/time already measures extent/time.
 
     Args:
         reactants: List of reactants in MobsPy str format.
         reaction_rate: Reaction constant.
+        is_count: Whether the converted scalar is expressed in count or amount units.
 
     Returns:
         Mass action kinetics expression for the reaction.
     """
+    if not reactants and is_count:
+        return str(reaction_rate)
+
     counts = mcu_count_string_dictionary(reactants)
 
     kinetics_string = ""
@@ -275,7 +283,10 @@ def basic_kinetics_string(
         kinetics_string += deterministic_string(name, int(number))
         kinetics_string += " * "
 
-    kinetics_string += str(reaction_rate) + " * c1"
+    kinetics_string += str(reaction_rate)
+    # Each count-valued reactant contributes n = concentration * volume.
+    volume_factors = len(reactants) if is_count else 1
+    kinetics_string += " * c1" * volume_factors
 
     return kinetics_string
 
@@ -332,7 +343,7 @@ def prepare_arguments_for_callable(
     reactant_string_list: list[str],
     rate_function_arguments: list[str],
     dimension: int | None,
-    model_context: ModelUnitContext | None = None,  # noqa: ARG001
+    model_context: ModelUnitContext | None = None,
 ) -> dict[str, mbe_MobsPyExpression | mbe_Specific_Species_Operator]:
     """Prepare arguments for the rate function.
 
@@ -370,6 +381,7 @@ def prepare_arguments_for_callable(
                     reactant_string,
                     species,
                     dimension=dimension,
+                    model_context=model_context,
                     count_in_model=True,
                     concentration_in_model=False,
                     count_in_expression=False,

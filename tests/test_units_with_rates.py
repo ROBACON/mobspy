@@ -881,3 +881,115 @@ class TestModelInUserUnits:
 
         expected = 100 * math.exp(-0.1 * 10)
         assert final_A == pytest.approx(expected, rel=0.05)
+
+
+@pytest.mark.parametrize(("per_volume", "expected"), [(False, 1), (True, 3)])
+@pytest.mark.parametrize("form", ["quantity", "parameter", "expression"])
+@pytest.mark.parametrize("as_callable", [False, True])
+def test_zero_order_source_amount_after_one_second(
+    per_volume, expected, form, as_callable
+):
+    A = BaseSpecies(["A"])
+    source = 1 * u.mole / u.second
+    if per_volume:
+        source = source / u.liter
+    if form == "quantity":
+        make_rate = lambda: source
+    elif form == "parameter":
+        k = mobspy.ModelParameters(source)
+        make_rate = lambda: k
+    else:
+        k = mobspy.ModelParameters(source / 2)
+        make_rate = lambda: 2 * k
+    rate = make_rate if as_callable else make_rate()
+    mobspy.Zero >> A @ rate
+    A(0 * u.mole)
+    sim = Simulation(A)
+    sim.volume = 3 * u.liter
+    sim.duration = 1 * u.second
+    sim.run(
+        simulation_method="deterministic",
+        jobs=1,
+        plot_data=False,
+        output_concentration=False,
+    )
+    assert sim.fres["A"][-1] == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("concentration_input", [False, True])
+@pytest.mark.parametrize("concentration_rate", [False, True])
+@pytest.mark.parametrize("method", ["deterministic", "stochastic", "directmethod"])
+def test_michaelis_menten_initial_rate(concentration_input, concentration_rate, method):
+    import basico
+
+    A = BaseSpecies(["A"])
+    km = 1 / u.liter if concentration_input else 1
+    vmax = 6 / u.second
+    if concentration_rate:
+        vmax = vmax / u.liter
+    A >> mobspy.Zero @ (lambda a: vmax * a / (km + a))
+    A(3)
+    sim = Simulation(A)
+    sim.volume = 3 * u.liter
+    sim.simulation_method = method
+    model = basico.model_io.load_model_from_string(sim.generate_sbml()[0])
+    try:
+        reaction = model.getModel().getReaction(0)
+        ref = (
+            reaction.getPropensityReference()
+            if method != "deterministic"
+            else reaction.getParticleFluxReference()
+        )
+        data = basico.run_time_course_with_output(
+            ["Time", str(ref.getCN())],
+            0.001,
+            model=model,
+            method=method,
+            automatic=False,
+            step_number=1,
+        )
+        assert data.iloc[0, 0] == 0
+        # Initially 3 items in 3 L. K is either 1 item/L or 1 item.
+        fraction = 1 / 2 if concentration_input else 3 / 4
+        max_extent = 18 if concentration_rate else 6
+        assert data.iloc[0, 1] == pytest.approx(max_extent * fraction)
+    finally:
+        basico.model_io.remove_datamodel(model)
+
+
+@pytest.mark.parametrize("volume", [1, 3])
+def test_michaelis_menten_half_time_in_molar_model(volume):
+    from math import log
+
+    A = BaseSpecies(["A"])
+    km = mobspy.ModelParameters(1 * u.mole / u.liter)
+    vmax = mobspy.ModelParameters(6 * u.mole / u.liter / u.second)
+    A >> mobspy.Zero @ (lambda a: vmax * a / (km + a))
+    A(volume * u.mole)
+    sim = Simulation(A)
+    sim.volume = volume * u.liter
+    # Integrating dc/dt = -6c/(1+c) from c=1 to c=1/2 gives this time.
+    sim.duration = (0.5 + log(2)) / 6 * u.second
+    sim.run(
+        simulation_method="deterministic",
+        jobs=1,
+        plot_data=False,
+        output_concentration=False,
+    )
+    assert sim.fres["A"][-1] == pytest.approx(volume / 2, rel=2e-5)
+
+
+@pytest.mark.parametrize(("use_counts", "expected"), [(False, 3), (True, 4.5)])
+def test_explicit_saturation_input_in_unitless_callback(use_counts, expected):
+    from mobspy.expressions.evaluation import Concentration, Count
+
+    A = BaseSpecies(["A"])
+    operand = Count if use_counts else Concentration
+    A >> mobspy.Zero @ (lambda a: 6 * operand[a] / (1 + operand[a]))
+    A(3)
+    sim = Simulation(A)
+    sim.volume = 3
+    sim.duration = 0.0001
+    sim.run(jobs=1, plot_data=False, output_concentration=False)
+    initial_loss_rate = (3 - sim.fres["A"][-1]) / sim.duration
+    assert initial_loss_rate == pytest.approx(expected, rel=0.001)

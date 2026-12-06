@@ -1,0 +1,49 @@
+"""Read initial particle numbers and propensities through MobsPy's COPASI loader."""
+
+from functools import reduce
+from operator import add
+
+import basico
+import pytest
+from scipy.constants import N_A
+
+from mobspy import BaseSpecies, Simulation, Zero, u
+from mobspy.dsl.session_context import reset_session
+from mobspy.sbml.runner import copasi_model
+
+
+def initial_propensity(reactants, counts, rate, volume, method, amount_unit="item"):
+    reset_session()
+    a, b, product = BaseSpecies(["A", "B", "Product"])
+    species = {"A": a, "B": b}
+    terms = [m * species[name] for name, m in reactants]
+    lhs = reduce(add, terms) if terms else Zero
+    lhs >> product @ rate
+    for name, n in counts.items():
+        initial = n
+        if amount_unit == "mole":
+            initial = (n / N_A) * u.mole
+        elif amount_unit == "millimolar":
+            initial = (n * 1000 / (N_A * volume)) * u.millimolar
+        species[name](initial)
+    sim = Simulation(a | b | product)
+    sim.simulation_method = method
+    sim.volume = volume * u.liter
+    with copasi_model(sim.generate_sbml()[0]) as model:
+        native = model.getModel()
+        propensity = native.getReaction(0).getPropensityReference()
+        particles = {
+            s.getSBMLId(): s.getValueReference() for s in native.getMetabolites()
+        }
+        columns = [
+            "Time",
+            str(propensity.getCN()),
+            *(str(particles[s].getCN()) for s in counts),
+        ]
+        data = basico.run_time_course_with_output(
+            columns, 0.0001, model=model, method=method, automatic=False, step_number=1
+        )
+        initial = data.iloc[0].to_list()
+        assert initial[0] == 0
+        assert initial[2:] == pytest.approx(list(counts.values()), rel=1e-12, abs=0)
+        return initial[1]

@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeAlias, runtime_che
 
 from pint import Quantity
 
+from mobspy.species_names import decode_species, encode_species, normalize_species_key
+
 if TYPE_CHECKING:
     from mobspy.dsl.mobspy_parameters import Internal_Parameter_Constructor
     from mobspy.expressions.nodes import ExprNode
@@ -122,17 +124,11 @@ class SimulationBackend(Protocol):
 
 
 class SpeciesDict(dict[str, int | float]):
-    """Dict subclass that normalizes ``.`` to ``_dot_`` on lookup.
-
-    Allows user-facing dot notation (``"A.alive"``) when accessing
-    species by name while the internal keys remain in ``_dot_`` format.
-    """
+    """Map SBML identifiers to counts, accepting dotted species names on lookup."""
 
     @staticmethod
     def _normalize_str(key: str) -> str:
-        if "." in key:
-            return key.replace(".", "_dot_")
-        return key
+        return normalize_species_key(key)
 
     def __contains__(self, key: object) -> bool:
         if isinstance(key, str):
@@ -732,9 +728,7 @@ class ConcreteSpeciesId:
 
     def to_sbml_id(self, separator: str = "_dot_") -> str:
         """Serialize to an SBML-compatible species identifier."""
-        if not self.characteristics:
-            return self.base
-        return self.base + separator + separator.join(self.characteristics)
+        return encode_species((self.base, *self.characteristics), separator)
 
     def to_display(self) -> str:
         """Human-readable dotted form."""
@@ -745,7 +739,7 @@ class ConcreteSpeciesId:
     @classmethod
     def from_sbml_id(cls, sbml_id: str, separator: str = "_dot_") -> ConcreteSpeciesId:
         """Parse from an SBML-encoded species string."""
-        parts = sbml_id.split(separator)
+        parts = decode_species(sbml_id, separator)
         if len(parts) == 1:
             return cls(base=parts[0])
         return cls(base=parts[0], characteristics=tuple(parts[1:]))

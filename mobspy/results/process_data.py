@@ -151,37 +151,18 @@ def _apply_unit_y_conversion(
     ur: Any,
 ) -> None:
     """Apply substance/concentration unit conversion on the y-axis data."""
-    _substance_is_molar = model_context is not None and model_context.substance_is_molar
+    substance = model_context.substance_unit if model_context is not None else None
+    volume = model_context.volume_unit if model_context is not None else ur.liter
+    source = 1 * (substance if substance is not None else ur.dimensionless)
+    target_is_molar = "[substance]" in ur.get_dimensionality(unit_y)
+    if substance is None and target_is_molar:
+        source *= ur.mole / N_A
+    elif substance is not None and not target_is_molar:
+        source *= N_A / ur.mole
 
-    if "mol" in str(unit_y):
-        if not _substance_is_molar:
-            _multiply_data_by_factor(converted_data, N_A**-1)
-        if output_concentration:
-            if _substance_is_molar and model_context is not None:
-                source = 1 * model_context.substance_unit / model_context.volume_unit
-            else:
-                source = 1 * ur.molar
-            _multiply_data_by_factor(
-                converted_data,
-                source.to(unit_y).magnitude,  # pyright: ignore[reportAttributeAccessIssue]  # pint method
-            )
-        else:
-            if _substance_is_molar and model_context is not None:
-                source = 1 * model_context.substance_unit
-            else:
-                source = 1 * ur.moles
-            _multiply_data_by_factor(
-                converted_data,
-                source.to(unit_y).magnitude,  # pyright: ignore[reportAttributeAccessIssue]  # pint method
-            )
-    elif output_concentration:
-        source = (
-            1 / model_context.volume_unit if model_context is not None else 1 / ur.l
-        )
-        _multiply_data_by_factor(
-            converted_data,
-            source.to(unit_y).magnitude,  # pyright: ignore[reportAttributeAccessIssue]
-        )
+    if output_concentration:
+        source /= volume
+    _multiply_data_by_factor(converted_data, source.to(unit_y).magnitude)
 
 
 def convert_concentration_to_counts(
