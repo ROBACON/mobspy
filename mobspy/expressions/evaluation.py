@@ -1361,8 +1361,8 @@ def _resolve_validation_units(
     _time_u = ur.second
     _vol_u = ur.liter
     if ctx is not None:
-        _time_u = ur.Quantity(1, str(ctx.time_unit)).units  # type: ignore[assignment]
-        _vol_u = ur.Quantity(1, str(ctx.volume_unit)).units  # type: ignore[assignment]
+        _time_u = ur.Quantity(1, str(ctx.time_unit)).units
+        _vol_u = ur.Quantity(1, str(ctx.volume_unit)).units
     return _time_u, _vol_u
 
 

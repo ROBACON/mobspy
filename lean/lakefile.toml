@@ -1,5 +1,5 @@
 name = "mobspyProofs"
-defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction"]
+defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction", "checkFiring", "MobsPySource"]
 testDriver = "MobsPyTests"
 
 [[lean_lib]]
@@ -15,3 +15,30 @@ root = "CheckExpansion"
 [[lean_exe]]
 name = "checkMassAction"
 root = "CheckMassAction"
+
+[[lean_exe]]
+name = "checkFiring"
+root = "CheckFiring"
+
+[[input_file]]
+name = "speciesUtils"
+path = "../mobspy/dsl/species_utils.py"
+text = true
+
+[[input_file]]
+name = "sbmlRunner"
+path = "../mobspy/sbml/runner.py"
+text = true
+
+[[input_file]]
+name = "pythonExtractor"
+path = "PythonFragment/extract.py"
+text = true
+
+[[lean_lib]]
+name = "PythonFragment"
+needs = ["pythonExtractor"]
+
+[[lean_lib]]
+name = "MobsPySource"
+needs = ["speciesUtils", "sbmlRunner"]

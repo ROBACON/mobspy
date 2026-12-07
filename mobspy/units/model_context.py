@@ -358,7 +358,7 @@ class ModelUnitContext:
                 return converted.magnitude * N_A
             if has_length:
                 # Count concentration (e.g. 1/L)
-                target = 1 / self.volume_unit
+                target = self.volume_unit**-1
                 converted = quantity.to(target)
                 return converted.magnitude * volume
             return quantity.magnitude
@@ -646,7 +646,7 @@ def _extract_volume_unit(quantity: Quantity, dimension: int) -> Unit:
             except (DimensionalityError, TypeError, ValueError):
                 continue
 
-    return _ur.decimeter**dimension  # type: ignore[return-value]  # pint Unit subtype
+    return _ur.decimeter**dimension
 
 
 def _sanitize_sbml_id(unit_str: str) -> str:

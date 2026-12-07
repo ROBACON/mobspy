@@ -2,13 +2,25 @@
 
 The aim is to check that compiling a MobsPy model preserves the meaning of its rules. For each feature we verify, we describe that meaning in Lean independently of the Python compiler. A checker compares the compiler’s output with the specification. Lean proves what follows whenever the checker accepts, and regression tests run the checker on real MobsPy output.
 
+For proofs about Python source, [PythonFragment](PythonFragment/README.md) defines the supported language and its reusable proof rules. [MobsPySource](MobsPySource.lean) collects the specifications and proofs for individual MobsPy functions.
+
 ## Current state
+
+**The Python implementation of stoichiometry counting.** The compiler calls `count_stoichiometry` to combine repeated species. For every finite built-in list of strings and pairs `(n, species)` with a nonnegative built-in integer `n`, Lean proves that the extracted function terminates and returns exactly the occurring keys with their sums. A bare string contributes one. A key supplied with weight zero alone is present with value zero. After each loop iteration the dictionary contains precisely the totals for the prefix processed so far.
+
+Lake tracks the actual Python source and the extractor as build inputs. CPython’s standard `ast` parser reads the function from disk, a syntax-directed extractor translates its statements, and Lean checks the loop proof against that syntax tree. The mutation test changes `+=` to `=` in a temporary copy and checks that an incremental build fails. The guarantee assumes the parser, extractor and fragment semantics agree with ordinary Python execution, with unmodified built-ins and sufficient resources. It concerns dictionary contents and integer arithmetic. Floating-point inputs, arbitrary sequence classes, and dictionary iteration order are outside the claim. [Python function](../mobspy/dsl/species_utils.py) · [Lean theorem](MobsPySource/CountStoichiometry.lean) · [Fragment semantics](PythonFragment/Semantics.lean) · [Extractor](PythonFragment/extract.py)
 
 **Unary rule expansion.** When a rule changes `red` to `blue`, each red species should turn into the blue species with exactly the same values on every other axis. Counting reactions alone misses an expansion that sends a small red species to a large blue one.
 
 For one family of species, one unary rule, and a positive integer rate, Lean proves that an accepted compiler output contains each possible species exactly once and each permitted reaction exactly once. Every other species and reaction has count zero. The number of axes and the number of labels per axis are arbitrary. The theorem assumes the Python test passes the source rule and the compiled species and reaction tables faithfully to the checker.
 
 **Species identifiers.** Lean proves that decoding an encoded species name recovers its family and every characteristic in order. Consequently, distinct species have distinct SBML identifiers. The original compiler gave `Thing.a.dot_b` and `Thing.a_dot.b` the same identifier. The compiler now preserves both names. [Encoding proof](MobsPy/Identifier.lean) · [Regression examples](MobsPyTests.lean)
+
+**From Python counts to one firing.** The compiler counts reactants and products separately. For any two lists of species names or nonnegative integer-weighted entries, Lean proves that both calls to the extracted Python counter succeed. Their returned dictionaries give the enabling condition and the signed change of every species in the existing one-firing specification. Missing keys count as zero. This connects the counting step to the firing law. Serializing the dictionaries to SBML and firing the reaction in COPASI are checked separately below. [Source-linked firing theorem](MobsPySource/ReactionFiring.lean)
+
+**One reaction firing.** A firing of $2A+B \to A+3C$ requires two copies of $A$, even though it consumes only one copy in total. For any finite reaction with fixed nonnegative integer stoichiometries, the checker compares the source and SBML multiplicities on each side separately. Lean proves that every accepted reaction is stoichiometrically enabled exactly when all required copies are present and that one firing changes every species count by its product multiplicity minus its reactant multiplicity. The result holds for every state with nonnegative integer counts, including sources, sinks, catalysts and species absent from the rule.
+
+The regression reads both lists from exported SBML, compares Lean’s signed changes with COPASI’s stoichiometry matrix, and invokes one firing directly for enabled fixtures. It also checks that cancelling a shared species can preserve the entire matrix column while changing which states are enabled. The theorem concerns a single concrete reaction and assumes the SBML adapter supplies its rows faithfully. [Proof](MobsPy/Stoichiometry.lean) · [SBML and COPASI checks](tests/test_firing.py) · [Quick regression](../tests/test_reaction_firing.py)
 
 **Deterministic mass-action rates.** For any finite list of reactants, let $n_s$ be the amount of species $s$, $m_s$ its stoichiometry, $V>0$ the compartment volume, and $k$ the concentration-based rate constant in model units. Lean proves that an accepted kinetic law gives the reaction rate $V k \prod_s (n_s/V)^{m_s}$ in exact rational arithmetic. For $2A+B$, Lean also proves that doubling the volume at fixed amounts divides the rate by four.
 
@@ -36,6 +48,8 @@ A Python test compares the output converter against exact values from Lean for a
 
 **Discrete counts between stages.** If reconstructing a shared species’ count from its concentration gives an error strictly below half a copy, rounding recovers the original integer exactly. Lean tracks the error through multiplication by the source volume and conversion to target count units. For unchanged count units, counts up to `2^50` survive if the reported concentration and the subsequent multiplication each have relative error at most `2^-53`. Establishing that the backend meets these bounds in every run remains open. [Stage-transfer proof](MobsPy/StageTransfer.lean)
 
+The stage runner calls `_discrete_item_count` at the final integer conversion. Lean reads its body from the Python source and proves that a true recovery flag selects nearest-even rounding and a false flag selects truncation toward zero. The half-copy, propagated-error, and binary64 recovery theorems apply directly to its return value. The proof starts with the supplied flag and the exact numerical value of a finite float. Live stage-transfer tests exercise the caller’s method selection, volume choice, and unit conversion. [Source-linked recovery proofs](MobsPySource/StageTransfer.lean) · [Python runner](../mobspy/sbml/runner.py)
+
 For the regression with 15 copies in volume 11, Lean checks both error bounds using the exact binary64 values and shows that rounding gives 15 while truncation gives 14. The Python regression checks the count through two composed simulations. [Lean example](MobsPyTests.lean) · [Python regression](../tests/test_model_state.py)
 
 **Indexed result queries.** Asking for family `A` in run 1 should return one trajectory. If that run has 17 red and 3 blue copies at a sample, the answer is 20. Lean proves that every successful indexed lookup for a known family and a matching set of labels agrees with the sum over its matching concrete species at each valid sample. The proof assumes unique concrete keys and that any stored column used for an exact lookup agrees with those species. Equivalent name and object queries agree, and changing another run cannot affect the answer. Sums in the theorem use exact arithmetic. A live test compares Python results at every sample of two integer-valued runs with the Lean reference sum. [Result-query proof](MobsPy/ResultQuery.lean) · [Python–Lean check](tests/test_query_samples.py)
@@ -51,7 +65,7 @@ For any family or label query with a match, Lean then proves that both lookup pa
 
 ## Running the checks
 
-From this directory, run `lake build && lake test`. The proof library uses only the pinned Lean toolchain. With the MobsPy test environment active, run `python -m pytest tests/test_compiler.py` here to check live Python compilations that change the first, middle, and last axis, and the original collision model.
+From this directory, run `lake build && lake test`. The source proof also uses `python3` (3.10 or later) and its standard library. Run `lake build MobsPySource` to check the Python implementation proofs. With the MobsPy test environment active, run `python -m pytest tests/test_compiler.py` here to check live Python compilations that change the first, middle, and last axis, and the original collision model.
 
 To check exported kinetic laws, run `python -m pytest tests/test_mass_action.py tests/test_michaelis_menten.py` here.
 
@@ -64,3 +78,5 @@ To check indexed result queries against live simulation output, run `python -m p
 To check reported concentration units against exact Lean values, run `python -m pytest tests/test_concentration_units.py` here.
 
 From the repository root, run `python -m pytest tests/test_stochastic_mass_action.py lean/tests/test_stochastic_propensity.py` to check stochastic initial amounts and propensities.
+
+From the repository root, run `python -m pytest tests/test_reaction_firing.py lean/tests/test_firing.py` to check one firing against COPASI.

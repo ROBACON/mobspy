@@ -28,6 +28,29 @@ env:
   MPLBACKEND: Agg
 
 jobs:
+  python-source-proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          build: true
+          build-args: "--wfail"
+      - name: Run Lean tests
+        working-directory: lean
+        run: lake test
+      - name: Check that source mutations invalidate their proofs
+        run: |
+          python -m pip install pytest
+          python -m pytest lean/tests/test_python_source.py
+
   lint:
     runs-on: ubuntu-latest
     steps:

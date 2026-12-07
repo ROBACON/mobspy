@@ -1,4 +1,5 @@
 import Std
+import PythonFragment.Numeric
 
 /-! Recovering a discrete particle count at a stage boundary.
 We use rationals so that finite binary floating-point inputs, including their
@@ -6,12 +7,7 @@ rounding errors, can be represented exactly. -/
 
 namespace MobsPy.StageTransfer
 
-/-- Nearest integer with ties to even, as in Python's one-argument `round`.
-At a midpoint, the floor of `x + 1/2` is the larger of the two candidates. -/
-def roundEven (x : Rat) : Int :=
-  let shifted := x + 1 / 2
-  let upper := shifted.floor
-  if shifted = (upper : Rat) ∧ upper % 2 = 1 then upper - 1 else upper
+abbrev roundEven := PythonFragment.roundEven
 
 /-- Reconstructing an integer count with strictly less than half a copy of
 error preserves it, including when the computed amount falls below the integer. -/
@@ -22,7 +18,7 @@ theorem recover_count (n : Int) (x : Rat)
   have upper : (x + 1 / 2).floor < n + 1 := Rat.floor_lt_iff.mpr (by grind)
   have hfloor : (x + 1 / 2).floor = n := by omega
   have interior : x + 1 / 2 ≠ (n : Rat) := by grind
-  simp [roundEven, hfloor, interior]
+  simp [roundEven, PythonFragment.roundEven, hfloor, interior]
 
 /-- The measured value differs from the exact value by at most the given radius. -/
 def Within (measured exact radius : Rat) : Prop :=

@@ -1,0 +1,39 @@
+import Lean
+
+/-! Abstract syntax decoded from the Python extractor. A function may initialize a local dictionary
+before executing its body and returning an expression. -/
+
+namespace PythonFragment
+
+open Lean (FromJson ToExpr)
+
+inductive Expr where
+  | var (name : String)
+  | integer (value : Int)
+  | pair (left right : Expr)
+  | roundInt (arg : Expr)
+  | truncateInt (arg : Expr)
+  | isStr (arg : Expr)
+  | missing (key table : Expr)
+  | ite (test yes no : Expr)
+  deriving FromJson, ToExpr, Inhabited
+
+inductive Stmt where
+  | skip
+  | seq (first rest : Stmt)
+  | assign (name : String) (value : Expr)
+  | unpack (first second : String) (value : Expr)
+  | store (table key value : Expr)
+  | addTo (table key value : Expr)
+  | branch (test : Expr) (yes no : Stmt)
+  | loop (name : String) (iter : Expr) (body : Stmt)
+  deriving FromJson, ToExpr, Inhabited
+
+structure Function where
+  params : List String
+  table : Option String
+  body : Stmt
+  result : Expr
+  deriving FromJson, ToExpr, Inhabited
+
+end PythonFragment

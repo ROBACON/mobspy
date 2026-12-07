@@ -9,3 +9,4 @@ import MobsPy.ConcentrationUnits
 import MobsPy.RateUnits
 import MobsPy.RateCoordinates
 import MobsPy.StochasticMassAction
+import MobsPy.Stoichiometry

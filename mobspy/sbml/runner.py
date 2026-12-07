@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Generator
 from copy import deepcopy
 from threading import RLock
 from typing import TYPE_CHECKING, Any
@@ -30,7 +30,7 @@ _copasi_lock = RLock()
 
 
 @contextlib.contextmanager
-def copasi_model(sbml: str) -> Iterator[Any]:
+def copasi_model(sbml: str) -> Generator[Any, None, None]:
     """Load SBML with the particle-to-mole conversion used by MobsPy."""
     # COPASI keeps a process-wide registry. Hold the lock through cleanup.
     with _copasi_lock:
@@ -200,6 +200,11 @@ def __filter_condition_event_time_data(
     return new_data
 
 
+def _discrete_item_count(value: float, recover_integer: bool) -> int:
+    """Recover a discrete source count, or truncate a continuous source amount."""
+    return round(value) if recover_integer else int(value)
+
+
 def __sbml_new_initial_values(
     data: dict[str, list[float]],
     model: CompiledModelDict,
@@ -246,8 +251,8 @@ def __sbml_new_initial_values(
             if target_uses_items and target_method in {"stochastic", "directmethod"}:
                 # A discrete item count can return just below its integer after
                 # converting back from concentration.
-                species_for_sbml[sbml_key] = (
-                    round(final_val) if recover_integer else int(final_val)
+                species_for_sbml[sbml_key] = _discrete_item_count(
+                    final_val, recover_integer
                 )
             else:
                 species_for_sbml[sbml_key] = final_val

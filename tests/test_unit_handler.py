@@ -20,6 +20,10 @@ from mobspy.units.handler import (
 )
 
 
+def test_particles_per_milliliter_in_liter_model():
+    assert convert_counts(12 / u.milliliter, 0.002, 3) == pytest.approx(24)
+
+
 class TestDeepCopyQuantities:
     def test_copy_quantity(self):
         q = 5.0 * u.mL

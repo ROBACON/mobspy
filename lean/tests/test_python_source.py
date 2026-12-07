@@ -1,0 +1,54 @@
+"""Source-only edits must invalidate a previously successful Lake build."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+LEAN = Path(__file__).resolve().parents[1]
+COUNTER = Path("mobspy/dsl/species_utils.py")
+RUNNER = Path("mobspy/sbml/runner.py")
+
+
+@pytest.mark.parametrize(
+    ("target", "original", "mutation", "proof"),
+    [
+        (
+            COUNTER,
+            "to_return[species] += stoichiometry",
+            "to_return[species] = stoichiometry",
+            "CountStoichiometry",
+        ),
+        (
+            RUNNER,
+            "round(value) if recover_integer",
+            "int(value) if recover_integer",
+            "StageTransfer",
+        ),
+    ],
+    ids=["overwrite-repeated-species", "truncate-discrete-stage-count"],
+)
+def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof):
+    project = tmp_path / "lean"
+    shutil.copytree(
+        LEAN,
+        project,
+        ignore=shutil.ignore_patterns(".lake", "__pycache__", ".pytest_cache"),
+    )
+    for source in [COUNTER, RUNNER]:
+        (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(LEAN.parent / source, tmp_path / source)
+    command = ["lake", "build", "MobsPySource"]
+    subprocess.run(command, cwd=project, check=True)  # noqa: S603
+
+    source = tmp_path / target
+    text = source.read_text(encoding="utf-8")
+    assert text.count(original) == 1  # noqa: S101
+    source.write_text(text.replace(original, mutation), encoding="utf-8")
+    result = subprocess.run(  # noqa: S603
+        command, cwd=project, capture_output=True, text=True, check=False
+    )
+    diagnostics = result.stdout + result.stderr
+    assert result.returncode != 0  # noqa: S101
+    assert f"error: MobsPySource/{proof}.lean" in diagnostics  # noqa: S101
