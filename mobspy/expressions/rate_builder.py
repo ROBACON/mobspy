@@ -185,7 +185,9 @@ def species_ref(
 
     Args:
         species: Species object or SBML species name string.
-        mode: ``"default"``, ``"count"``, or ``"concentration"``.
+        mode: In an exported builder rate, ``"default"`` and ``"concentration"``
+            read the species concentration. ``"count"`` reads its compartment
+            amount in the model's substance units (particles for an item model).
 
     Examples:
         >>> from mobspy.expressions.rate_builder import species_ref

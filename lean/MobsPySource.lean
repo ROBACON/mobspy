@@ -4,3 +4,4 @@ import MobsPySource.ReactionFiring
 import MobsPySource.ConstructReaction
 import MobsPySource.MassActionRates
 import MobsPySource.RateTargets
+import MobsPySource.ArithmeticRates

@@ -36,6 +36,7 @@ def integralExponent : Value K → Option Int
 
 def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .var name => f.locals name
+  | .functionRef name => some (.callable name)
   | .integer i => some (.integer i)
   | .stringLit text => return .string (← f.globals.fromText text)
   | .singleton value => return .list [← eval f value]
@@ -71,13 +72,32 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
       guard (0 < x)
       return .finiteFloat (x ^ i)
     | _ => none
-  | .numericEq a b => do
-    let x ← eval f a >>= scalar
-    let y ← eval f b >>= scalar
-    return .boolean (x == y)
+  | .attribute owner field => do
+    let .object _ fields ← eval f owner | none
+    fields field
+  | .isInstance x className => do
+    let .object tag _ ← eval f x | none
+    return .boolean (tag == className)
+  | .invoke name args => do
+    let .list vs ← eval f args | none
+    match f.locals name with
+    | some (.callable label) => f.globals.functionCall label vs
+    | none => f.globals.functionCall name vs
+    | _ => none
+  | .method owner name => do
+    let obj ← eval f owner
+    let .object tag _ := obj | none
+    f.globals.functionCall (tag ++ "." ++ name) [obj]
+  | .equals a b => do
+    let x ← eval f a
+    let y ← eval f b
+    match x, y with
+    | .string s, .string t => return .boolean (decide (s = t))
+    | _, _ => return .boolean ((← scalar x) == (← scalar y))
   | .formatValue a => do
     match ← eval f a with
     | .string k => return .string k
+    | .integer i => return .string (← f.globals.fromText (toString i))
     | .finiteFloat x => return .string (← f.globals.fromText (← f.globals.formatNumber x))
     | _ => none
   | .length value => do

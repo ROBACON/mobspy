@@ -32,7 +32,8 @@ from mobspy.expressions.evaluation import (
 from mobspy.expressions.evaluation import (
     MobsPyExpression as mbe_MobsPyExpression,
 )
-from mobspy.expressions.nodes import ExprNode
+from mobspy.expressions.nodes import ExprNode, render_builder_rate
+from mobspy.expressions.rate_builder import RateExpression
 from mobspy.mobspy_logging import get_logger
 from mobspy.types import CompilationContext
 from mobspy.units.handler import convert_rate as uh_convert_rate
@@ -117,7 +118,9 @@ def extract_reaction_rate(  # noqa: PLR0913  # complex function signature
             "following reactants: \n" + str(reactant_string_list)
         )
     elif isinstance(reaction_rate_function, ExprNode):
-        reaction_rate_string = reaction_rate_function.render()
+        reaction_rate_string = _builder_kinetics(
+            reaction_rate_function, parameters_in_reaction, ctx
+        )
     elif isinstance(reaction_rate_function, str):
         import warnings  # noqa: PLC0415  # circular import avoidance
 
@@ -145,6 +148,17 @@ def extract_reaction_rate(  # noqa: PLR0913  # complex function signature
         )
 
     return reaction_rate_string, parameters_in_reaction
+
+
+def _builder_kinetics(
+    node: ExprNode, parameters: set[mp_Mobspy_Parameter], ctx: CompilationContext
+) -> str:
+    def parameter(name: str) -> str:
+        if name in ctx.parameter_exist:
+            parameters.add(ctx.parameter_exist[name])
+        return name
+
+    return render_builder_rate(node, parameter)
 
 
 def _process_callable_rate(  # noqa: PLR0913  # complex function signature
@@ -202,8 +216,9 @@ def _process_callable_rate(  # noqa: PLR0913  # complex function signature
         reaction_rate_string = _symbolic_kinetics(
             reactant_string_list, rate, model_context
         )
-    elif isinstance(rate, ExprNode):
-        reaction_rate_string = rate.render()
+    elif isinstance(rate, (ExprNode, RateExpression)):
+        node = rate.node if isinstance(rate, RateExpression) else rate
+        reaction_rate_string = _builder_kinetics(node, parameters_in_reaction, ctx)
     elif rate is None:
         raise CompilationError(
             "There is a reaction rate missing for the "

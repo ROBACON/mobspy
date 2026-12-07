@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from mobspy.constants import ASSIGNMENT_PREFIX, CONCENTRATION_PREFIX, COUNT_PREFIX
@@ -161,6 +162,47 @@ def _to_expr_node(value: ExprNode | int | float | str) -> ExprNode:
     return LiteralNode(value)
 
 
+def _render_tree(
+    node: ExprNode,
+    species: Callable[[SpeciesRefNode], str],
+    parameter: Callable[[str], str],
+) -> str:
+    """Preserve operand order and grouping while resolving model symbols."""
+    if isinstance(node, BinaryOpNode):
+        return (
+            f"({_render_tree(node.left, species, parameter)}{node.op}"
+            f"{_render_tree(node.right, species, parameter)})"
+        )
+    if isinstance(node, SpeciesRefNode):
+        return species(node)
+    if isinstance(node, ParamRefNode):
+        return parameter(node.name)
+    if isinstance(node, FunctionCallNode):
+        return f"{node.name}({_render_tree(node.arg, species, parameter)})"
+    if isinstance(node, ConditionalNode):
+        return (
+            f"piecewise({_render_tree(node.if_true, species, parameter)}, "
+            f"{node.condition}, {_render_tree(node.if_false, species, parameter)})"
+        )
+    return node.render()
+
+
+def _sbml_species_text(name: str, as_amount: bool) -> str:
+    """SBML species denote concentrations in the writer's single compartment."""
+    return f"({name}*c1)" if as_amount else name
+
+
+def _builder_species(node: SpeciesRefNode) -> str:
+    if node.mode == "assignment":
+        return node.render()
+    return _sbml_species_text(node.species_string, node.mode == "count")
+
+
+def render_builder_rate(node: ExprNode, parameter: Callable[[str], str]) -> str:
+    """Resolve builder leaves at export, keeping their public display form intact."""
+    return _render_tree(node, _builder_species, parameter)
+
+
 def _render_resolved(
     node: ExprNode | int | float,
     expression_vars: set[Any],
@@ -182,53 +224,23 @@ def _render_resolved(
     count_in_expression = render_ctx.count_in_expression
     concentration_in_expression = render_ctx.concentration_in_expression
 
-    def _resolve(n: ExprNode) -> str:  # noqa: PLR0911, PLR0912  # one branch per AST node type
-        """Resolve an expression node to its SBML string.
-
-        Applies count/concentration conversion as needed.
-        """
-        if isinstance(n, SpeciesRefNode) and n.species_string in var_names:
-            name = n.species_string
-            if n.mode == "assignment":
-                return n.render()
-            if n.mode == "count":
-                if count_in_model:
-                    return name
-                if concentration_in_model:
-                    return "(" + name + "*c1)"
-                return name
-            if n.mode == "concentration":
-                if count_in_model:
-                    return "(" + name + "/c1)"
-                if concentration_in_model:
-                    return name
-                return name
-            # default mode - resolved by expression context
-            # Count takes priority when both flags are set
-            if (
-                count_in_model
-                and concentration_in_expression
-                and not count_in_expression
-            ):
-                return "(" + name + "/c1)"
-            if (
-                concentration_in_model
-                and count_in_expression
-                and not concentration_in_expression
-            ):
-                return "(" + name + "*c1)"
-            return name
-
-        if isinstance(n, BinaryOpNode):
-            return "(" + _resolve(n.left) + n.op + _resolve(n.right) + ")"
-        if isinstance(n, FunctionCallNode):
-            return n.name + "(" + _resolve(n.arg) + ")"
-        if isinstance(n, ConditionalNode):
-            return (
-                f"piecewise({_resolve(n.if_true)}, "
-                f"{n.condition}, "
-                f"{_resolve(n.if_false)})"
+    def _resolve_species(n: SpeciesRefNode) -> str:
+        if n.species_string not in var_names or n.mode == "assignment":
+            return n.render()
+        name = n.species_string
+        if n.mode == "count":
+            return _sbml_species_text(
+                name, concentration_in_model and not count_in_model
             )
-        return n.render()
+        if n.mode == "concentration":
+            return f"({name}/c1)" if count_in_model else name
+        if count_in_model and concentration_in_expression and not count_in_expression:
+            return f"({name}/c1)"
+        return _sbml_species_text(
+            name,
+            concentration_in_model
+            and count_in_expression
+            and not concentration_in_expression,
+        )
 
-    return _resolve(_to_expr_node(node))
+    return _render_tree(_to_expr_node(node), _resolve_species, str)

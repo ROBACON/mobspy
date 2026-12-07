@@ -77,7 +77,7 @@ def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
         case ast.BinOp(left=a, op=ast.Pow(), right=b):
             return {"power": {"base": expr(a), "exponent": expr(b)}}
         case ast.Compare(left=a, ops=[ast.Eq()], comparators=[b]):
-            return {"numericEq": {"left": expr(a), "right": expr(b)}}
+            return {"equals": {"left": expr(a), "right": expr(b)}}
         case _:
             return sequence_expr(node)
 
@@ -103,8 +103,38 @@ def formatted_string(parts):
     return {"joinStrings": {"separator": "", "values": values}}
 
 
+def object_expr(node):
+    match node:
+        case ast.Attribute(value=obj, attr=field):
+            return {"attribute": {"owner": expr(obj), "field": field}}
+        case ast.Call(func=ast.Attribute(value=obj, attr=name), args=[], keywords=[]):
+            return {"method": {"owner": expr(obj), "name": name}}
+        case ast.Call(
+            func=ast.Name(id="isinstance"), args=[x, ast.Name(id=cls)], keywords=[]
+        ):
+            return {"isInstance": {"value": expr(x), "className": cls}}
+        case ast.Call(func=ast.Name(id="str"), args=[x], keywords=[]):
+            return {"formatValue": {"arg": expr(x)}}
+        case ast.Call(func=ast.Name(id=name), args=[first, *rest], keywords=[]) if (
+            name not in {"range", "len"}
+        ):
+            args = {"singleton": {"value": expr(first)}}
+            for arg in rest:
+                args = {
+                    "concatLists": {
+                        "left": args,
+                        "right": {"singleton": {"value": expr(arg)}},
+                    }
+                }
+            return {"invoke": {"name": name, "args": args}}
+        case _:
+            return numeric_expr(node)
+
+
 def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to one constructor.
     match node:
+        case ast.Name(id=name) if getattr(node, "module_function", False):
+            return {"functionRef": {"name": name}}
         case ast.Name(id=name):
             return {"var": {"name": name}}
         case ast.Constant(value=n) if type(n) is int:
@@ -132,7 +162,7 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
         case ast.JoinedStr(values=parts):
             return formatted_string(parts)
         case _:
-            return numeric_expr(node)
+            return object_expr(node)
 
 
 def block(nodes):
@@ -258,10 +288,31 @@ def record_fields(module, name):
     return fields
 
 
+def returning(nodes):
+    """Lower an exhaustive sequence of pure guarded returns to a conditional."""
+    match nodes:
+        case [ast.Return(value=result)] if result is not None:
+            return expr(result)
+        case [ast.If(test=test, body=yes, orelse=[]), *rest] if rest:
+            return {
+                "ite": {
+                    "test": expr(test),
+                    "yes": returning(yes),
+                    "no": returning(rest),
+                }
+            }
+        case _:
+            raise ValueError("expected an exhaustive sequence of pure returns")
+
+
 def extract(module, name):
-    (fn,) = [
-        n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == name
-    ]
+    scope = module
+    if "." in name:
+        owner, name = name.split(".", 1)
+        (scope,) = [
+            n for n in module.body if isinstance(n, ast.ClassDef) and n.name == owner
+        ]
+    (fn,) = [n for n in scope.body if isinstance(n, ast.FunctionDef) and n.name == name]
     match fn.args:
         case ast.arguments(
             posonlyargs=[],
@@ -284,7 +335,11 @@ def extract(module, name):
     if (bindings | set(params)) & {"str", "isinstance", "round", "int", "range", "len"}:
         raise ValueError("the modeled built-ins must not be shadowed in the function")
     imported = imports(module)
+    functions = {item.name for item in module.body if isinstance(item, ast.FunctionDef)}
     for node in ast.walk(fn):
+        if isinstance(node, ast.Name) and node.id in functions - bindings - set(params):
+            node.module_function = True
+
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             local = node.func.id
             if local in imported and local not in bindings and local not in params:
@@ -293,6 +348,13 @@ def extract(module, name):
     if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
         raise unsupported(fn)
     statements, result = body[:-1], body[-1].value
+    if any(isinstance(n, ast.Return) for st in statements for n in ast.walk(st)):
+        return {
+            "params": params,
+            "table": None,
+            "body": "skip",
+            "result": returning(body),
+        }
     table = None
     match statements:
         case [

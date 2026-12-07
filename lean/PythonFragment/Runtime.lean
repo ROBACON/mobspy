@@ -20,6 +20,8 @@ inductive Value (K : Type) where
   | range (stop : Nat)
   | boolean (b : Bool)
   | dictionary (d : Dictionary K)
+  | object (className : String) (field : String → Option (Value K))
+  | callable (name : String)
   | recordRef
   | dictRef
 
@@ -31,6 +33,7 @@ structure Globals (K : Type) where
   formatNumber : Rat → Option String := fun _ => none
   fromText : String → Option K := fun _ => none
   toText : K → Option String := fun _ => none
+  functionCall : String → List (Value K) → Option (Value K) := fun _ _ => none
   dictionaryCall : String → Value K → Option (Dictionary K) := fun _ _ => none
   recordFields : String → Option (List String) := fun _ => none
 
