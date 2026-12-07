@@ -10,6 +10,7 @@ consists of everything exported from `mobspy.__init__` (listed in `__all__`).
 ## [3.0.1] - 2026-12-07
 
 - Fixed unit and volume handling in stochastic rate expressions, event assignments, and parameter sweeps.
+- Fixed progressively slower SBML imports in large parameter sweeps by releasing kinetic functions after standalone COPASI models finish.
 - Fixed particle count transfer between simulation stages and continuation across reporting intervals.
 - Added regression tests and Lean proofs for reaction expansion, stoichiometry, rates, event targets, and stage handling. [Verification details](lean/README.md)
 - Known upstream issue. With `python-copasi` 4.49.312, two events triggered together can leave one assignment pending and stall the simulation. COPASI Build 313 fixes the reproduced case. [COPASI fix](https://github.com/copasi/COPASI/commit/f2bc9238c65d6f5b6170de8cedbba4f9ed5a602a)

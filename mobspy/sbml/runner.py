@@ -48,16 +48,36 @@ def copasi_model(sbml: str) -> Generator[Any, None, None]:
     """Load SBML with the particle-to-mole conversion used by MobsPy."""
     # COPASI keeps a process-wide registry. Hold the lock through cleanup.
     with _copasi_lock:
+        db = basico.COPASI.CRootContainer.getFunctionList()
+        functions = db.loadedFunctions()
+        before = {f.getKey() for f in functions}
         model = basico.model_io.load_model_from_string(sbml)
+        imported: list[str] = []
         try:
+            # SBML import registers kinetic laws globally. Disposing of the
+            # model leaves those functions behind for the next import to scan.
+            imported = [
+                f.getKey()
+                for f in functions
+                if f.getKey() not in before
+                and f.getType() == basico.COPASI.CEvaluationTree.UserDefined
+            ]
             native = model.getModel()
             # Preserve the physical concentrations declared in the SBML.
             native.setAvogadro(N_A, basico.COPASI.CCore.Framework_Concentration)
             yield model
         finally:
             if model is not None:
-                with contextlib.suppress(Exception):
-                    basico.model_io.remove_datamodel(model)
+                basico.model_io.remove_datamodel(model)
+                # A live model or a newly registered function may reference
+                # an imported law. Leave the registry alone in either case.
+                if (
+                    imported
+                    and basico.model_io.get_num_loaded_models() == 0
+                    and {f.getKey() for f in functions} <= before.union(imported)
+                ):
+                    for key in reversed(imported):
+                        db.removeFunction(key)
 
 
 def simulate(
