@@ -110,9 +110,13 @@ def job_execution(
                 reported = reformat_time_series(data)
                 if sim_par.conditional_duration is None:
                     end_condition_not_satisfied = False
-                elif reported[END_FLAG_SPECIES_NAME][-1] > 0:
-                    reported = __filter_condition_event_time_data(reported)
-                    end_condition_not_satisfied = False
+                else:
+                    if not reported["Time"]:
+                        raise SimulationError("Conditional stage returned no samples")
+                    finished = _through_first_event(reported, END_FLAG_SPECIES_NAME)
+                    if finished is not None:
+                        reported = finished
+                        end_condition_not_satisfied = False
 
                 reformatted_data = __remap_species(
                     reported,
@@ -197,21 +201,14 @@ def reformat_time_series(
     return data_dict
 
 
-def __filter_condition_event_time_data(
-    data: dict[str, list[float]],
-) -> dict[str, list[float]]:
-    new_data: dict[str, list[float]] = {}
-
-    stop_index = len(data[END_FLAG_SPECIES_NAME]) - 1
-    for i, e in enumerate(data[END_FLAG_SPECIES_NAME]):
-        if e > 0:
-            stop_index = i
-            break
-
-    for key in data:
-        new_data[key] = data[key][: stop_index + 1]
-
-    return new_data
+def _through_first_event(
+    data: dict[str, list[float]], flag_name: str
+) -> dict[str, list[float]] | None:
+    """Return all columns through the first positive flag, or None to continue."""
+    for count, flag in enumerate(data[flag_name], start=1):
+        if flag > 0:
+            return {key: values[:count] for key, values in data.items()}
+    return None
 
 
 def _discrete_item_count(value: float, recover_integer: bool) -> int:

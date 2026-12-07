@@ -18,6 +18,7 @@ inductive Value (K : Type) where
   | pair (a b : Value K)
   | list (xs : List (Value K))
   | range (stop : Nat)
+  | noneValue
   | boolean (b : Bool)
   | table (rows : List (K × Value K))
   | dictionary (d : Dictionary K)

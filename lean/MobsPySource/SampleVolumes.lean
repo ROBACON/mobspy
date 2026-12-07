@@ -5,7 +5,7 @@ namespace MobsPySource.SampleVolumes
 open PythonFragment MobsPy.StageMerge
 
 private abbrev V := Value String
-private def numbers (xs : List Rat) : V := .list (xs.map .finiteFloat)
+open TraceTable (numbers)
 private def appendFn := pythonFromFile% "../../mobspy/sbml/runner.py" "_merge_sample_volumes"
 private def amountsFn := pythonFromFile% "../../mobspy/results/process_data.py" "_sample_amounts"
 

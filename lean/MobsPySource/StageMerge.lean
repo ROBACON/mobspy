@@ -1,28 +1,15 @@
-import MobsPy.StageMerge
-import PythonFragment
+import MobsPySource.TraceTable
 import PythonFragment.Comprehension
 
 /-! Source-linked correctness of the stage merge, including its boundary
 decision, time offsets, dictionary keys, and species present in only one stage. -/
 namespace MobsPySource.StageMerge
 open PythonFragment MobsPy.StageMerge
+open TraceTable (numbers rows lookup_rows)
+export TraceTable (encode)
 private abbrev V := Value String
 private def columnFn := pythonFromFile% "../../mobspy/sbml/runner.py" "_merge_stage_column"
 private def mergeFn := pythonFromFile% "../../mobspy/sbml/runner.py" "__add_simulations_data"
-private def numbers (xs : List Rat) : V := .list (xs.map .finiteFloat)
-private def rows (t : Table) : List (String × V) := t.map fun (k, xs) => (k, numbers xs)
-def encode (t : Table) : Value String := .table (rows t)
-
-private theorem lookup_rows (t : Table) (k : String) :
-    (rows t).lookup k = (t.lookup k).map numbers := by
-  induction t with
-  | nil => rfl
-  | cons p t ih =>
-    obtain ⟨key, xs⟩ := p
-    change ((key, numbers xs) :: rows t).lookup k = _
-    simp only [List.lookup_cons]
-    cases k == key <;> simp [ih]
-
 private def env : Globals String := {
   exactArithmetic := true, fromText := some,
   functionCall := fun name args =>

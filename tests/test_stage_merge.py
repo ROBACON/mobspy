@@ -1,10 +1,13 @@
 """Sample provenance at the boundary between two backend time series."""
 
+import pandas as pd
 import pytest
 
 from mobspy import BaseSpecies, Simulation, Zero, u
+from mobspy.constants import END_FLAG_SPECIES_NAME
 from mobspy.exceptions import SimulationError
 from mobspy.results.process_data import convert_data_to_desired_unit
+from mobspy.sbml import runner
 from mobspy.sbml.runner import __add_simulations_data as merge
 from mobspy.types import SampledTimeSeries
 
@@ -118,3 +121,52 @@ def test_backend_can_disambiguate_volumes_at_shared_time():
     }
     with pytest.raises(ValueError, match="one compartment volume per sample"):
         SampledTimeSeries(data, [1])
+
+
+def test_conditional_runner_keeps_first_flagged_row(monkeypatch):
+    """The backend reports a transient flag at a repeated time."""
+    calls = 0
+
+    def time_course(*_args):
+        nonlocal calls
+        calls += 1
+        assert calls == 1, "The runner restarted after the flag had fired"
+        return pd.DataFrame(
+            {"A": [9, 8, 7, 6], END_FLAG_SPECIES_NAME: [0, 0, 1, 0]},
+            index=[0.0, 0.5, 0.5, 1.0],
+        )
+
+    monkeypatch.setattr(runner, "__run_time_course", time_course)
+    a = BaseSpecies(["A"])
+    a(9)
+    a >> Zero @ 1
+    stage = Simulation(a)
+    stage.duration = a <= 7
+    stage.run(jobs=1, plot_data=False, save_data=False)
+    assert stage.fres["Time"] == [0.0, 0.5, 0.5]
+    assert stage.fres["A"] == [9, 8, 7]
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [([], None), ([-1, 0], None), ([1, 1], 1), ([0, 0, 0.125], 3)],
+)
+def test_conditional_chunk_prefix(flags, expected):
+    data = {"Time": list(range(len(flags))), "flag": flags}
+    result = runner._through_first_event(data, "flag")
+    if expected is None:
+        assert result is None
+    else:
+        assert result == {key: values[:expected] for key, values in data.items()}
+
+
+def test_empty_conditional_chunk_reports_failure(monkeypatch):
+    empty = pd.DataFrame(columns=["A", END_FLAG_SPECIES_NAME])
+    monkeypatch.setattr(runner, "__run_time_course", lambda *_args: empty)
+    a = BaseSpecies(["A"])
+    a(9)
+    a >> Zero @ 1
+    stage = Simulation(a)
+    stage.duration = a <= 7
+    with pytest.raises(SimulationError, match="Conditional stage returned no samples"):
+        stage.run(jobs=1, plot_data=False, save_data=False)

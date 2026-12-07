@@ -30,6 +30,8 @@ Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and
 
 [StageSeed](../MobsPySource/StageSeed.lean) checks a string against a set literal of strings. For built-in strings this membership test depends only on equality with a literal member.
 
+[ConditionalStop](../MobsPySource/ConditionalStop.lean) uses an early return from an enumerated list, a finite numeric comparison, and a dictionary comprehension that slices each column. The loop evaluates the return expression only for the first matching row. If it exhausts the list, evaluation continues with the last loop bindings.
+
 Import the new proof in [MobsPySource.lean](../MobsPySource.lean). If it reads another Python file, register that file as an `input_file` in [lakefile.toml](../lakefile.toml) and include it in the `needs` of `MobsPySource`. This makes a source edit recheck the proof on the next `lake build MobsPySource`.
 
 ## Extending the language

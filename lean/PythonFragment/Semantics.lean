@@ -34,12 +34,39 @@ def integralExponent : Value K → Option Int
   | .finiteFloat x => if x.den = 1 then some x.num else none
   | _ => none
 
+/-- Early return from an enumerated list. The fallback sees the final loop bindings. -/
+def runEnumerated (index value : String) (test body fallback : Frame K → Option (Value K)) :
+    List (Value K) → Int → Frame K → Option (Value K)
+  | [], _, f => fallback f
+  | x :: xs, i, f => do
+    let row := (f.bind index (.integer i)).bind value x
+    let .boolean matched ← test row | none
+    if matched then body row else runEnumerated index value test body fallback xs (i + 1) row
+
 def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .var name => f.locals name
   | .functionRef name => some (.callable name)
   | .integer i => some (.integer i)
   | .stringLit text => return .string (← f.globals.fromText text)
   | .floatRatio n d => return .finiteFloat (mkRat n d)
+  | .noneLit => return .noneValue
+  | .above left right => do
+    let x ← eval f left >>= scalar
+    let y ← eval f right >>= scalar
+    return .boolean (decide (y < x))
+  | .sliceTo values stop => do
+    let .list xs ← eval f values | none
+    let .integer i ← eval f stop | none
+    return .list (xs.take (if i < 0 then (xs.length + i).toNat else i.toNat))
+  | .tableItems key value table body => do
+    let .table rows ← eval f table | none
+    return .table (← rows.mapM fun (k, v) => do
+      return (k, ← eval ((f.bind key (.string k)).bind value v) body))
+  | .enumeratedReturn index value values start test body fallback => do
+    let .list xs ← eval f values | none
+    let .integer i ← eval f start | none
+    runEnumerated index value (fun row => eval row test) (fun row => eval row body)
+      (fun row => eval row fallback) xs i f
   | .emptyList => return .list []
   | .add a b => do
     let x ← eval f a

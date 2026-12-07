@@ -104,6 +104,8 @@ def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
             return {"subtractInt": {"left": expr(a), "right": expr(b)}}
         case ast.BinOp(left=a, op=ast.Pow(), right=b):
             return {"power": {"base": expr(a), "exponent": expr(b)}}
+        case ast.Compare(left=a, ops=[ast.Gt()], comparators=[b]):
+            return {"above": {"left": expr(a), "right": expr(b)}}
         case ast.Compare(left=a, ops=[ast.Eq()], comparators=[b]):
             return {"equals": {"left": expr(a), "right": expr(b)}}
         case _:
@@ -133,6 +135,28 @@ def formatted_string(parts):
 
 def table_expr(node):
     match node:
+        case ast.DictComp(
+            key=ast.Name(id=key),
+            value=body,
+            generators=[
+                ast.comprehension(
+                    target=ast.Tuple(elts=[ast.Name(id=k), ast.Name(id=v)]),
+                    iter=ast.Call(
+                        func=ast.Attribute(value=t, attr="items"), args=[], keywords=[]
+                    ),
+                    ifs=[],
+                    is_async=0,
+                )
+            ],
+        ) if key == k and k != v:
+            return {
+                "tableItems": {
+                    "key": k,
+                    "value": v,
+                    "table": expr(t),
+                    "body": expr(body),
+                }
+            }
         case ast.DictComp(
             key=ast.Name(id=key),
             value=body,
@@ -201,6 +225,12 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             return {"functionRef": {"name": name}}
         case ast.Name(id=name):
             return {"var": {"name": name}}
+        case ast.Constant(value=None):
+            return "noneLit"
+        case ast.Subscript(
+            value=a, slice=ast.Slice(lower=None, upper=stop, step=None)
+        ) if stop is not None:
+            return {"sliceTo": {"values": expr(a), "stop": expr(stop)}}
         case ast.Constant(value=n) if type(n) is int:
             return {"integer": {"value": n}}
         case ast.Call(func=ast.Name(id="round"), args=[x], keywords=[]):
@@ -386,6 +416,30 @@ def record_fields(module, name):
 def returning(nodes):
     """Lower an exhaustive sequence of pure guarded returns to a conditional."""
     match nodes:
+        case [
+            ast.For(
+                target=ast.Tuple(elts=[ast.Name(id=i), ast.Name(id=x)]),
+                iter=ast.Call(
+                    func=ast.Name(id="enumerate"),
+                    args=[values],
+                    keywords=[ast.keyword(arg="start", value=start)],
+                ),
+                body=[ast.If(test=test, body=[ast.Return(value=body)], orelse=[])],
+                orelse=[],
+            ),
+            *rest,
+        ] if rest and body is not None:
+            return {
+                "enumeratedReturn": {
+                    "index": i,
+                    "value": x,
+                    "values": expr(values),
+                    "start": expr(start),
+                    "test": expr(test),
+                    "body": expr(body),
+                    "fallback": returning(rest),
+                }
+            }
         case [ast.Return(value=result)] if result is not None:
             return expr(result)
         case [ast.If(test=test, body=yes, orelse=[]), *rest] if rest:
@@ -439,6 +493,7 @@ def function(module, fn, captured=()):
         "range",
         "len",
         "zip",
+        "enumerate",
     }:
         raise ValueError("the modeled built-ins must not be shadowed in the function")
     imported = imports(module)

@@ -13,6 +13,11 @@ inductive Expr where
   | integer (value : Int)
   | stringLit (text : String)
   | floatRatio (numerator : Int) (denominator : Nat)
+  | noneLit
+  | above (left right : Expr)
+  | sliceTo (values stop : Expr)
+  | tableItems (key value : String) (table body : Expr)
+  | enumeratedReturn (index value : String) (values start test body fallback : Expr)
   | emptyList
   | add (left right : Expr)
   | first (values : Expr)

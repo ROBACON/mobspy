@@ -21,6 +21,12 @@ RUNNER = Path("mobspy/sbml/runner.py")
     ("target", "original", "mutation", "proof"),
     [
         (
+            RUNNER,
+            "enumerate(data[flag_name], start=1)",
+            "enumerate(data[flag_name], start=0)",
+            "ConditionalStop",
+        ),
+        (
             TYPES,
             'method in {"stochastic", "directmethod", "tauleap"}',
             'method in {"stochastic", "directmethod"}',
@@ -88,6 +94,7 @@ RUNNER = Path("mobspy/sbml/runner.py")
         ),
     ],
     ids=[
+        "drop-triggering-sample",
         "omit-tauleap-at-transfer",
         "ignore-sample-volume",
         "lose-previous-time-zero",
