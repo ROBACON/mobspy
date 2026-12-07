@@ -31,6 +31,16 @@ path = "../mobspy/sbml/runner.py"
 text = true
 
 [[input_file]]
+name = "expansion"
+path = "../mobspy/compiler/expansion.py"
+text = true
+
+[[input_file]]
+name = "modelTypes"
+path = "../mobspy/types.py"
+text = true
+
+[[input_file]]
 name = "pythonExtractor"
 path = "PythonFragment/extract.py"
 text = true
@@ -41,4 +51,4 @@ needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
-needs = ["speciesUtils", "sbmlRunner"]
+needs = ["speciesUtils", "sbmlRunner", "expansion", "modelTypes"]

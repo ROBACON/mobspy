@@ -8,6 +8,8 @@ import pytest
 
 LEAN = Path(__file__).resolve().parents[1]
 COUNTER = Path("mobspy/dsl/species_utils.py")
+EXPANSION = Path("mobspy/compiler/expansion.py")
+TYPES = Path("mobspy/types.py")
 RUNNER = Path("mobspy/sbml/runner.py")
 
 
@@ -21,13 +23,23 @@ RUNNER = Path("mobspy/sbml/runner.py")
             "CountStoichiometry",
         ),
         (
+            EXPANSION,
+            "to_return.products.append((product_count_dict[key], key))",
+            "to_return.reactants.append((product_count_dict[key], key))",
+            "ConstructReaction",
+        ),
+        (
             RUNNER,
             "round(value) if recover_integer",
             "int(value) if recover_integer",
             "StageTransfer",
         ),
     ],
-    ids=["overwrite-repeated-species", "truncate-discrete-stage-count"],
+    ids=[
+        "overwrite-repeated-species",
+        "products-written-to-reactants",
+        "truncate-discrete-stage-count",
+    ],
 )
 def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof):
     project = tmp_path / "lean"
@@ -36,7 +48,7 @@ def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof)
         project,
         ignore=shutil.ignore_patterns(".lake", "__pycache__", ".pytest_cache"),
     )
-    for source in [COUNTER, RUNNER]:
+    for source in [COUNTER, RUNNER, EXPANSION, TYPES]:
         (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(LEAN.parent / source, tmp_path / source)
     command = ["lake", "build", "MobsPySource"]

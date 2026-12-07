@@ -11,6 +11,8 @@ inductive Expr where
   | var (name : String)
   | integer (value : Int)
   | pair (left right : Expr)
+  | lookup (table key : Expr)
+  | dictionaryCall (qualifiedName : String) (arg : Expr)
   | roundInt (arg : Expr)
   | truncateInt (arg : Expr)
   | isStr (arg : Expr)
@@ -18,7 +20,15 @@ inductive Expr where
   | ite (test yes no : Expr)
   deriving FromJson, ToExpr, Inhabited
 
+/-- Supported keyword initializers of plain data records. -/
+inductive FieldInit where
+  | emptyList (field : String)
+  | scalar (field localName : String)
+  deriving FromJson, ToExpr, Inhabited
+
 inductive Stmt where
+  | newRecord (name qualifiedName : String) (fields : List FieldInit)
+  | appendField (owner : Expr) (field : String) (value : Expr)
   | skip
   | seq (first rest : Stmt)
   | assign (name : String) (value : Expr)

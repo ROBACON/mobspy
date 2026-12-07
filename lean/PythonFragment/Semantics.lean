@@ -3,7 +3,7 @@ import PythonFragment.Runtime
 import PythonFragment.Numeric
 
 /-! Evaluation for the supported Python fragment. Expressions are pure. A failed lookup
-or unsupported operand returns `none`. Loops iterate over finite built-in lists. -/
+or unsupported operand returns `none`. Loops iterate over finite lists or the keys of a returned dictionary. -/
 
 namespace PythonFragment
 
@@ -17,6 +17,12 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .var name => f.locals name
   | .integer i => some (.integer i)
   | .pair a b => return .pair (← eval f a) (← eval f b)
+  | .lookup table key => do
+    let .dictionary d ← eval f table | none
+    let .string k ← eval f key | none
+    return .integer (← d.lookup k)
+  | .dictionaryCall name arg => do
+    return .dictionary (← f.globals.dictionaryCall name (← eval f arg))
   | .roundInt a => eval f a >>= integerConversion roundEven
   | .truncateInt a => eval f a >>= integerConversion truncateInt
   | .isStr a => do
@@ -30,8 +36,35 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .boolean cond ← eval f t | none
     if cond then eval f a else eval f b
 
+/-- Each empty-list keyword creates a distinct list, and scalar keywords copy
+immutable values. The supported functions allocate at most one record. -/
+private def initField (f : Frame K) (r : RecordValue K) : FieldInit → Option (RecordValue K)
+  | .emptyList field => some (r.set field (.list []))
+  | .scalar field name => do
+    let v ← f.locals name
+    match v with
+    | .integer _ | .string _ | .finiteFloat _ | .boolean _ => return r.set field v
+    | _ => none
+
+def iterValues : Value K → Option (List (Value K))
+  | .list xs => some xs
+  | .dictionary d => some (d.keys.map Value.string)
+  | _ => none
+
 def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
   match s with
+  | .newRecord name cls fields => do
+    let declared ← f.globals.recordFields cls
+    let names := fields.map fun | .emptyList k | .scalar k _ => k
+    guard (f.record.isNone && names.length == declared.length && declared.all names.contains)
+    let r ← fields.foldlM (initField f) ⟨cls, fun _ => none⟩
+    return {f.bind name .recordRef with record := some r}
+  | .appendField owner field value => do
+    let .recordRef ← eval f owner | none
+    let r ← f.record
+    let .list xs ← r.fields field | none
+    let v ← eval f value
+    return { f with record := some (r.set field (.list (xs ++ [v]))) }
   | .skip => some f
   | .seq a b => do exec b (← exec a f)
   | .assign name e => return f.bind name (← eval f e)
@@ -53,26 +86,36 @@ def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
     let .boolean cond ← eval f t | none
     if cond then exec a f else exec b f
   | .loop name it body => do
-    let .list xs ← eval f it | none
+    let xs ← eval f it >>= iterValues
     xs.foldlM (fun st v => exec body (st.bind name v)) f
 
-def initial (fn : Function) (args : List (Value K)) : Frame K :=
-  let empty : Frame K := ⟨fun _ => none, fun _ => none⟩
+def initial (fn : Function) (args : List (Value K)) (globals : Globals K := {}) : Frame K :=
+  let empty : Frame K := { locals := fun _ => none, dict := fun _ => none, globals }
   let bound := (fn.params.zip args).foldl (fun f (name, value) => f.bind name value) empty
   match fn.table with
   | none => bound
   | some name => bound.bind name .dictRef
 
-/-- Call with positional arguments, returning the Python value and final dictionary contents. -/
-def call [DecidableEq K] (fn : Function) (args : List (Value K)) : Option (Value K × Dict K) := do
+/-- Call with positional arguments, returning the value together with the frame
+that owns locally allocated objects. -/
+def call [DecidableEq K] (fn : Function) (args : List (Value K)) (globals : Globals K := {}) :
+    Option (Value K × Frame K) := do
   guard (args.length = fn.params.length)
-  let f ← exec fn.body (initial fn args)
-  return (← eval f fn.result, f.dict)
+  let f ← exec fn.body (initial fn args globals)
+  return (← eval f fn.result, f)
 
-/-- Observe the contents of a returned dictionary. -/
-def runDict [DecidableEq K] (fn : Function) (args : List (Value K)) : Option (Dict K) := do
-  let (.dictRef, d) ← call fn args | none
-  return d
+def runDictionary [DecidableEq K] (fn : Function) (args : List (Value K)) :
+    Option (Dictionary K) := do
+  let (.dictRef, f) ← call fn args | none
+  return ⟨f.keys, f.dict⟩
+
+def runDict [DecidableEq K] (fn : Function) (args : List (Value K)) : Option (Dict K) :=
+  (runDictionary fn args).map Dictionary.lookup
+
+def runRecord [DecidableEq K] (fn : Function) (args : List (Value K)) (globals : Globals K) :
+    Option (RecordValue K) := do
+  let (.recordRef, f) ← call fn args globals | none
+  f.record
 
 /-- Observe a scalar return value. -/
 def runValue [DecidableEq K] (fn : Function) (args : List (Value K)) : Option (Value K) :=

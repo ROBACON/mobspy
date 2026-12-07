@@ -1,7 +1,9 @@
 import Init.Data.Rat.Basic
+import PythonFragment.Dictionary
 
-/-! Runtime values, local variables and the contents of the single allocated dictionary.
-Dictionary references in different local variables denote the same dictionary. -/
+/-! Runtime values and local storage. All local dictionary references share one
+mutable dictionary. A verified callee can return a fresh dictionary for read-only
+iteration. Local record references share the record allocated by the function. -/
 
 namespace PythonFragment
 
@@ -14,18 +16,33 @@ inductive Value (K : Type) where
   | pair (a b : Value K)
   | list (xs : List (Value K))
   | boolean (b : Bool)
+  | dictionary (d : Dictionary K)
+  | recordRef
   | dictRef
 
-abbrev Dict (K : Type) := K → Option Int
+/-- Implementations of imported pure dictionary functions and plain record constructors. -/
+structure Globals (K : Type) where
+  dictionaryCall : String → Value K → Option (Dictionary K) := fun _ _ => none
+  recordFields : String → Option (List String) := fun _ => none
+
+structure RecordValue (K : Type) where
+  className : String
+  fields : String → Option (Value K)
+
+def RecordValue.set (r : RecordValue K) (name : String) (v : Value K) : RecordValue K :=
+  { r with fields := fun field => if field = name then some v else r.fields field }
 
 structure Frame (K : Type) where
   locals : String → Option (Value K)
   dict : Dict K
+  keys : List K := []
+  record : Option (RecordValue K) := none
+  globals : Globals K := {}
 
 def Frame.bind (f : Frame K) (name : String) (v : Value K) : Frame K :=
   { f with locals := fun x => if x = name then some v else f.locals x }
 
 def Frame.write [DecidableEq K] (f : Frame K) (key : K) (i : Int) : Frame K :=
-  { f with dict := fun x => if x = key then some i else f.dict x }
+  { f with dict := fun x => if x = key then some i else f.dict x, keys := remember f.keys key }
 
 end PythonFragment

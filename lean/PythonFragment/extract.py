@@ -31,6 +31,10 @@ def expr(node):  # noqa: PLR0911  # Each supported expression maps to one constr
             return {"isStr": {"arg": expr(x)}}
         case ast.Compare(left=k, ops=[ast.NotIn()], comparators=[d]):
             return {"missing": {"key": expr(k), "table": expr(d)}}
+        case ast.Subscript(value=table, slice=key):
+            return {"lookup": {"table": expr(table), "key": expr(key)}}
+        case ast.Call(func=ast.Name(id=name), args=[arg], keywords=[]) if "." in name:
+            return {"dictionaryCall": {"qualifiedName": name, "arg": expr(arg)}}
         case ast.IfExp(test=t, body=a, orelse=b):
             return {"ite": {"test": expr(t), "yes": expr(a), "no": expr(b)}}
         case _:
@@ -46,8 +50,41 @@ def block(nodes):
     return result
 
 
+def field_init(keyword):
+    match keyword:
+        case ast.keyword(arg=str(name), value=ast.List(elts=[])):
+            return {"emptyList": {"field": name}}
+        case ast.keyword(arg=str(name), value=ast.Name(id=value)):
+            return {"scalar": {"field": name, "localName": value}}
+        case _:
+            raise unsupported(keyword)
+
+
 def stmt(node):  # noqa: PLR0911  # Each supported statement maps to one constructor.
     match node:
+        case ast.Assign(
+            targets=[ast.Name(id=name)],
+            value=ast.Call(func=ast.Name(id=cls), args=[], keywords=kws),
+        ) if "." in cls and kws:
+            return {
+                "newRecord": {
+                    "name": name,
+                    "qualifiedName": cls,
+                    "fields": [field_init(k) for k in kws],
+                }
+            }
+        case ast.Expr(
+            value=ast.Call(
+                func=ast.Attribute(
+                    value=ast.Attribute(value=owner, attr=field), attr="append"
+                ),
+                args=[v],
+                keywords=[],
+            )
+        ):
+            return {
+                "appendField": {"owner": expr(owner), "field": field, "value": expr(v)}
+            }
         case ast.Assign(targets=[ast.Name(id=name)], value=e):
             return {"assign": {"name": name, "value": expr(e)}}
         case ast.Assign(
@@ -70,9 +107,64 @@ def stmt(node):  # noqa: PLR0911  # Each supported statement maps to one constru
             raise unsupported(node)
 
 
-def extract(path, name):
+def parse_module(path):
     with tokenize.open(path) as source:
-        module = ast.parse(source.read(), filename=str(path))
+        return ast.parse(source.read(), filename=str(path))
+
+
+def imports(module):
+    return {
+        item.asname or item.name: f"{node.module}.{item.name}"
+        for node in module.body
+        if isinstance(node, ast.ImportFrom) and node.level == 0
+        for item in node.names
+    }
+
+
+def record_fields(module, name):
+    """Read the fields of a plain dataclass with a generated initializer."""
+    (cls,) = [n for n in module.body if isinstance(n, ast.ClassDef) and n.name == name]
+    names = imports(module)
+    match cls.decorator_list:
+        case [ast.Name(id=deco)] if names.get(deco) == "dataclasses.dataclass":
+            pass
+        case _:
+            raise unsupported(cls)
+    if cls.bases or cls.keywords:
+        raise unsupported(cls)
+    fields = []
+    for node in cls.body:
+        match node:
+            case ast.Expr(value=ast.Constant(value=str())):
+                pass
+            case ast.FunctionDef(name="__str__", decorator_list=[]):
+                pass
+            case ast.AnnAssign(
+                target=ast.Name(id=field),
+                annotation=ast.Name(id="str"),
+                value=ast.Constant(value=str()),
+            ):
+                fields.append(field)
+            case ast.AnnAssign(
+                target=ast.Name(id=field),
+                annotation=ast.Subscript(value=ast.Name(id="list")),
+                value=ast.Call(
+                    func=ast.Name(id=f),
+                    args=[],
+                    keywords=[
+                        ast.keyword(arg="default_factory", value=ast.Name(id="list"))
+                    ],
+                ),
+            ) if names.get(f) == "dataclasses.field":
+                fields.append(field)
+            case _:
+                raise unsupported(node)
+    if len(set(fields)) != len(fields):
+        raise unsupported(cls)
+    return fields
+
+
+def extract(module, name):
     (fn,) = [
         n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == name
     ]
@@ -97,6 +189,12 @@ def extract(path, name):
     }
     if (bindings | set(params)) & {"str", "isinstance", "round", "int"}:
         raise ValueError("the modeled built-ins must not be shadowed in the function")
+    imported = imports(module)
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            local = node.func.id
+            if local in imported and local not in bindings and local not in params:
+                node.func.id = imported[local]
     body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
     if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
         raise unsupported(fn)
@@ -118,4 +216,5 @@ def extract(path, name):
 
 
 if __name__ == "__main__":
-    print(json.dumps(extract(Path(sys.argv[1]), sys.argv[2])))
+    reader = {"function": extract, "fields": record_fields}[sys.argv[1]]
+    print(json.dumps(reader(parse_module(Path(sys.argv[2])), sys.argv[3])))

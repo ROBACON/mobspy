@@ -19,7 +19,7 @@ def copies (xs : Side) (s : String) : Nat :=
   | [] => 0
   | (m, t) :: rest => (if s = t then m else 0) + copies rest s
 
-private theorem copies_absent (xs : Side) (s : String) (absent : s ∉ xs.map Prod.snd) :
+theorem copies_absent (xs : Side) (s : String) (absent : s ∉ xs.map Prod.snd) :
     copies xs s = 0 := by
   induction xs with
   | nil => rfl

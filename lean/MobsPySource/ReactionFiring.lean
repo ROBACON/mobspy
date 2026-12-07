@@ -25,14 +25,17 @@ private theorem sum_weights (side : SideInput) (s : String) :
     · simpa [weights, rows, copies, h] using ih
     · simpa [weights, rows, copies, h, Ne.symm h] using ih
 
+theorem expected_copies (side : SideInput) (s : String) :
+    (expected side s).getD 0 = (copies (rows side) s : Int) := by
+  rw [← sum_weights]
+  unfold expected
+  cases weights side s <;> simp
+
 /-- Every Python execution succeeds and the dictionary lookup, with absent
 species counted as zero, gives the multiplicity in the original rows. -/
 theorem countSide_copies (side : SideInput) :
     ∃ d, countSide side = some d ∧ ∀ s, (d s).getD 0 = (copies (rows side) s : Int) := by
-  refine ⟨expected side, count_stoichiometry_correct side, fun s => ?_⟩
-  rw [← sum_weights]
-  unfold expected
-  cases weights side s <;> simp
+  exact ⟨expected side, count_stoichiometry_correct side, expected_copies side⟩
 
 /-- For every state, the two returned dictionaries give both the enabling
 condition and the signed change of every species after one firing. -/

@@ -10,13 +10,19 @@ namespace PythonFragment
 to the Lean file containing the proof. -/
 private def extractor : String := include_str "extract.py"
 
-elab "pythonFromFile% " path:str name:str : term => do
+private def readSource (mode path name : String) : TermElabM Json := do
   let dir := (System.FilePath.mk (← getFileName)).parent.getD "."
   let proc ← IO.Process.output {cmd := "python3", args := #["-I", "-B",
-    "-c", extractor, (dir / path.getString).toString, name.getString]}
+    "-c", extractor, mode, (dir / path).toString, name]}
   unless proc.exitCode == 0 do throwError "Python extraction failed: {proc.stderr}"
-  match Json.parse proc.stdout >>= fromJson? (α := Function) with
-  | .error msg => throwError "Invalid Python syntax tree: {msg}"
-  | .ok fn => return toExpr fn
+  Lean.ofExcept (Json.parse proc.stdout)
+
+elab "pythonFromFile% " path:str name:str : term => do
+  let json ← readSource "function" path.getString name.getString
+  return toExpr (← Lean.ofExcept (fromJson? (α := Function) json))
+
+elab "pythonDataclassFields% " path:str name:str : term => do
+  let json ← readSource "fields" path.getString name.getString
+  return toExpr (← Lean.ofExcept (fromJson? (α := List String) json))
 
 end PythonFragment
