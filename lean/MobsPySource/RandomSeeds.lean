@@ -101,7 +101,7 @@ theorem first_stage (root : Int) (lo : 1 ≤ root) (hi : root ≤ 2147483647) :
 
 /-- At a fixed stage, distinct valid roots give distinct native seeds. -/
 theorem same_stage_injective (stage : Nat) {a b : Int}
-    (aLo : 1 ≤ a) (aHi : a ≤ 2147483647) (bLo : 1 ≤ b) (bHi : b ≤ 2147483647)
+    (lowerA : 1 ≤ a) (upperA : a ≤ 2147483647) (lowerB : 1 ≤ b) (upperB : b ≤ 2147483647)
     (h : derive a stage = derive b stage) : a = b := by
   unfold derive at h
   have eq := Int.emod_eq_emod_iff_emod_sub_eq_zero.mp (Int.add_left_cancel h)

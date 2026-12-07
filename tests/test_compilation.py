@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from scipy.constants import N_A
 
 import mobspy
 from mobspy import (
@@ -495,8 +496,9 @@ class TestDimensions:
         cm = S._concrete_model
 
         assert len(cm.species) == 3
-        assert cm.species["Ball"] == pytest.approx(20.0)
-        assert cm.species["Child"] == pytest.approx(2.0)
+        # Bacteria selects moles for every stored amount. Check the physical counts.
+        assert cm.species["Ball"] * N_A == pytest.approx(20)
+        assert cm.species["Child"] * N_A == pytest.approx(2)
         assert cm.species["Bacteria"] == 1
         assert cm.parameters["volume"][0] == 2
         rxns = {k: v for k, v in cm.reactions.items() if "phantom" not in k}
