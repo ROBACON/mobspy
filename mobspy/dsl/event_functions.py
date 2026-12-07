@@ -9,7 +9,7 @@ from mobspy.constants import ALL_CHAR
 from mobspy.exceptions import EventError
 from mobspy.types import CompilationContext, Delta, EventData, SimulationEventData
 from mobspy.units.handler import convert_counts as uh_convert_counts
-from mobspy.units.handler import convert_time as uh_convert_time
+from mobspy.units.handler import native_event_delay
 
 if TYPE_CHECKING:
     from mobspy.types import ConcreteSpeciesId, EventsForSbml
@@ -90,10 +90,8 @@ def _build_reformed_event_list(
             continue
 
         converted_time: Any = ev.event_time
-        if not isinstance(ev.event_time, mp_Mobspy_Parameter):
-            result = uh_convert_time(ev.event_time, model_context=ctx.model_context)
-            if result is not None:
-                converted_time = result
+        if isinstance(ev.event_time, (int, float, Quantity)):
+            converted_time = native_event_delay(ev.event_time, ctx.model_context)
 
         event_dictionary: dict[str, int | float | str] = {}
 

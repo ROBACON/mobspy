@@ -10,7 +10,11 @@ from typing import Any
 from mobspy.constants import SBML_LOCATION
 from mobspy.exceptions import ParameterError
 from mobspy.types import ConcreteModel, ExecutionPlan, RunSettings, SpeciesDict
-from mobspy.units.parameters import assign_initial_amounts, initial_amounts
+from mobspy.units.parameters import (
+    assign_initial_amounts,
+    initial_amounts,
+    selected_binding,
+)
 
 
 def build_execution_plan(
@@ -64,7 +68,7 @@ def _with_parameters(
         index = selected[name]
         if SBML_LOCATION in info.used_in:
             unit = parameters.get(name, (0, "dimensionless"))[1]
-            parameters[name] = (values[index], unit)
+            parameters[name] = selected_binding(values, index, unit)
         targets = info.used_in - {SBML_LOCATION}
         if targets:
             amounts = info.initial_amounts

@@ -43,6 +43,18 @@ def test_extracted_python_files_are_tracked_by_lake():
     ("target", "original", "mutation", "proof"),
     [
         (
+            Path("mobspy/units/parameters.py"),
+            "], context.get_sbml_time_units_id()",
+            '], "per_" + context.get_sbml_time_units_id()',
+            "EventDelays",
+        ),
+        (
+            Path("mobspy/compiler/compiler.py"),
+            'products=[], kinetics="0")',
+            'products=[], kinetics=species + " * 1e-100")',
+            "EventPlaceholders",
+        ),
+        (
             TRAJECTORY,
             "            advance_to(deadline)",
             "            advance_to(deadline)\n            advance_to(deadline)",
@@ -215,6 +227,8 @@ def test_extracted_python_files_are_tracked_by_lake():
         (SEEDS, '"seed": seeds[index]', '"seed": seeds[0]', "RandomSeeds"),
     ],
     ids=[
+        "inverse-time-for-delay",
+        "event-placeholders-can-fire",
         "advance-twice-before-yield",
         "restart-reporting-clock",
         "always-bind-first-initial-amount",

@@ -94,7 +94,9 @@ if TYPE_CHECKING:
 from mobspy.units.parameters import (
     assign_initial_amounts,
     initial_amounts,
+    parameter_binding,
     parameter_values,
+    selected_binding,
 )
 
 _logger = get_logger(__name__)
@@ -401,50 +403,39 @@ def _add_to_parameters_to_sbml(
     parameters_used: ParametersUsed,
     parameters_for_sbml: ParametersForSbml,
     parameters_to_add: set[mp_Mobspy_Parameter] | frozenset[mp_Mobspy_Parameter],
+    delay_names: set[str | float | int],
     model_context: ModelUnitContext | None = None,
 ) -> None:
     """Register model parameters into the SBML dictionaries."""
-    param_unit = "dimensionless"
-    if model_context is not None:
-        rate_unit_id = f"per_{model_context.get_sbml_time_units_id()}"
-        param_unit = rate_unit_id
-
     for parameter in parameters_to_add:
-        vals = parameter_values(parameter, model_context)
+        is_delay = parameter.name in delay_names
+        vals, param_unit = parameter_binding(
+            parameter, model_context, is_event_delay=is_delay
+        )
 
-        if parameter.name in parameters_used:
-            parameters_used[parameter.name].used_in.add(SBML_LOCATION)
-        else:
+        if parameter.name not in parameters_used:
             parameters_used[parameter.name] = ParameterUsedInfo(
-                name=parameter.name,
-                values=vals,
-                used_in={SBML_LOCATION},
-                object=parameter,
+                name=parameter.name, object=parameter
             )
+        info = parameters_used[parameter.name]
+        info.used_in.add(SBML_LOCATION)
+        info.is_event_delay = is_delay
+        info.values = vals
+        parameters_for_sbml[parameter.name] = selected_binding(vals, 0, param_unit)
 
-        val = (vals[0] if vals else 0.0) if isinstance(vals, list) else vals
-        parameters_for_sbml[parameter.name] = (val, param_unit)
+
+def _event_placeholder(species: str, multiplicity: int) -> ReactionData:
+    """Keep the event target in COPASI's reaction system with exactly zero flux."""
+    return ReactionData(reactants=[(multiplicity, species)], products=[], kinetics="0")
 
 
 def _add_phantom_reactions(
     reactions_for_sbml: ReactionsForSbml,
     species_to_add_phantom_reaction: set[str],
 ) -> None:
-    """Add phantom reactions for event-only species.
-
-    Basico cannot compile species assigned to events
-    but not present in reactions. This error does not
-    happen in python 3.10. To be compatible with
-    earlier versions we add an extremely slow phantom
-    reaction for each such species with a coefficient
-    of 1e-100.
-    """
-    for i, spe in enumerate(sorted(species_to_add_phantom_reaction)):
-        reactions_for_sbml["phantom_reaction_" + str(i)] = ReactionData(
-            reactants=[(1, spe)],
-            products=[],
-            kinetics=str(spe) + " * 1e-100",
-        )
+    """Some deterministic COPASI time courses crash without these channels."""
+    for i, species in enumerate(sorted(species_to_add_phantom_reaction)):
+        reactions_for_sbml[f"phantom_reaction_{i}"] = _event_placeholder(species, 1)
 
 
 def _validate_species_names(
@@ -732,10 +723,8 @@ def _build_events(
             delay="0",
             assignments=[(END_FLAG_SPECIES_NAME, "1")],
         )
-        reactions_for_sbml["phantom_reaction_end"] = ReactionData(
-            reactants=[(10, END_FLAG_SPECIES_NAME)],
-            products=[],
-            kinetics=END_FLAG_SPECIES_NAME + " * 1e-100",
+        reactions_for_sbml["phantom_reaction_end"] = _event_placeholder(
+            END_FLAG_SPECIES_NAME, 10
         )
         events_for_sbml["end_event"] = end_event
 
@@ -933,12 +922,6 @@ def compile_model(  # noqa: PLR0913  # complex function signature
         parameters_used,
         ctx,
     )
-    _add_to_parameters_to_sbml(
-        parameters_used,
-        parameters_for_sbml,
-        count_result.parameters_in_counts,
-        model_context=model_context,
-    )
 
     # --- Phase 4: Reaction expansion ---
     rxn_result = phase_reaction_expansion(
@@ -948,12 +931,6 @@ def compile_model(  # noqa: PLR0913  # complex function signature
         ctx,
     )
     reactions_for_sbml = rxn_result.reactions
-    _add_to_parameters_to_sbml(
-        parameters_used,
-        parameters_for_sbml,
-        rxn_result.parameters_in_reactions,
-        model_context=model_context,
-    )
 
     # --- Phase 5: Duplicate detection (O(n)) ---
     phase_duplicate_detection(reactions_for_sbml)
@@ -968,18 +945,19 @@ def compile_model(  # noqa: PLR0913  # complex function signature
     )
     events_for_sbml = evt_result.events
     reactions_for_sbml = _normalize_reaction_order(reactions_for_sbml)
-    _add_to_parameters_to_sbml(
-        parameters_used,
-        parameters_for_sbml,
-        evt_result.parameters_in_events,
-        model_context=model_context,
-    )
 
     # --- Phase 7: Parameter validation ---
     all_params = (
         count_result.parameters_in_counts
         | rxn_result.parameters_in_reactions
         | evt_result.parameters_in_events
+    )
+    _add_to_parameters_to_sbml(
+        parameters_used,
+        parameters_for_sbml,
+        all_params,
+        {event.delay for event in events_for_sbml.values()},
+        model_context,
     )
     phase_parameter_validation(
         parameters_for_sbml,

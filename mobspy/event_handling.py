@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from pint import Quantity
 
 from mobspy.constants import STD_CHAR
+from mobspy.dsl.mobspy_parameters import Internal_Parameter_Constructor
 from mobspy.dsl.reactions import Reacting_Species
 from mobspy.dsl.species import Species
 from mobspy.exceptions import EventError, ValidationError
@@ -20,6 +21,9 @@ from mobspy.types import SimulationEventData
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+
+EventTime = float | int | Quantity | Internal_Parameter_Constructor
 
 
 class EventHandlingMixin:
@@ -89,7 +93,7 @@ class EventHandlingMixin:
 
     @contextmanager
     def event_condition(
-        self, trigger: str, delay: float | int | Quantity = 0
+        self, trigger: str, delay: EventTime = 0
     ) -> Generator[int, None, None]:
         """Context manager for condition events.
 
@@ -124,7 +128,7 @@ class EventHandlingMixin:
             self.event_context_add(delay_val, trigger)
 
     @contextmanager
-    def event_time(self, time: float | int | Quantity) -> Generator[int, None, None]:
+    def event_time(self, time: EventTime) -> Generator[int, None, None]:
         """Context manager for time events.
 
         Used in ``with Simulation.event_time(time):`` format to define
@@ -145,7 +149,7 @@ class EventHandlingMixin:
 
     def at(
         self,
-        time: float | int | Quantity,
+        time: EventTime,
         assignments: dict[Species | Reacting_Species, Any],
     ) -> None:
         """Define a time event without a context manager.
@@ -175,7 +179,7 @@ class EventHandlingMixin:
         self,
         condition: Any,
         assignments: dict[Species | Reacting_Species, Any],
-        delay: float | int | Quantity = 0,
+        delay: EventTime = 0,
     ) -> None:
         """Define a condition event without a context manager.
 

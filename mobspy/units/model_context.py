@@ -394,7 +394,7 @@ class ModelUnitContext:
         if isinstance(time, Quantity):
             pq = self._to_plain_quantity(time)
             dim = dict(pq.dimensionality)
-            if dim.get("[time]") and len(dim) == 1:
+            if dim == {"[time]": 1}:
                 return pq.to(self.time_unit).magnitude  # type: ignore[no-any-return]
             return None
         return time  # pyright: ignore[reportReturnType]  # pint Quantity subtype

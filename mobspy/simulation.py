@@ -104,7 +104,7 @@ from mobspy.units.handler import (
     extract_length_dimension as uh_extract_length_dimension,
 )
 from mobspy.units.model_context import ModelUnitContext
-from mobspy.units.parameters import initial_amounts, parameter_values
+from mobspy.units.parameters import initial_amounts, parameter_binding, selected_binding
 from mobspy.units.registry import u
 
 if TYPE_CHECKING:
@@ -477,12 +477,13 @@ class Simulation(
         parameter = copy(info.object)
         parameter._parameter_set = set(parameter._parameter_set)
         parameter.update_value(arg[1])
-        values = parameter_values(parameter, self._model_context)
+        values, unit = parameter_binding(
+            parameter, self._model_context, is_event_delay=info.is_event_delay
+        )
         info.object = parameter
         info.values = values
-        unit = self.compiled_model.parameters.get(name, (0, "dimensionless"))[1]
         if name in self.compiled_model.parameters:
-            self.compiled_model.parameters[name] = (values[0], unit)
+            self.compiled_model.parameters[name] = selected_binding(values, 0, unit)
         targets = info.used_in.intersection(self.compiled_model.species)
         if targets:
             info.initial_amounts = self._initial_amounts(parameter)

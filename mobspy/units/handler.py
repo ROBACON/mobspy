@@ -11,10 +11,12 @@ Dimension extraction and validation are delegated to
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from pint import Quantity
 
+from mobspy.exceptions import EventError
 from mobspy.expressions.evaluation import OverrideQuantity
 from mobspy.units.registry import u
 
@@ -112,6 +114,18 @@ def convert_time(
     """
     ctx = model_context or _default_context()
     return ctx.convert_time(time)
+
+
+def native_event_delay(
+    value: int | float | Quantity, context: ModelUnitContext | None
+) -> int | float:
+    """Resolve a literal or one delay sweep entry on the stage clock."""
+    delay = convert_time(value, context)
+    if delay is None or not isfinite(delay) or delay < 0:
+        raise EventError(
+            f"Expected a finite nonnegative event delay in time units, got {value}"
+        )
+    return delay
 
 
 def time_convert_to_other_unit(

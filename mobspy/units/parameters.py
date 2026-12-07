@@ -10,7 +10,7 @@ from scipy.constants import N_A
 from mobspy.dsl.mobspy_parameters import initial_quantity_options
 from mobspy.exceptions import ParameterError
 from mobspy.mobspy_logging import get_logger
-from mobspy.units.handler import convert_counts
+from mobspy.units.handler import convert_counts, native_event_delay
 from mobspy.units.model_context import ModelUnitContext
 from mobspy.units.scaling import bound_value, parameter_target
 from mobspy.units.validation import real_magnitude
@@ -101,6 +101,40 @@ def parameter_values(
         for value in values
     ]
     return [parameter_magnitude(value, ctx) for value in quantities]
+
+
+def _delay_binding(
+    options: tuple[Any, ...], context: ModelUnitContext
+) -> tuple[list[int | float], str]:
+    return [
+        native_event_delay(value, context) for value in options
+    ], context.get_sbml_time_units_id()
+
+
+def selected_binding(
+    values: list[int | float], index: int, unit: str
+) -> tuple[int | float, str]:
+    """Select one native value while retaining its SBML unit."""
+    return values[index], unit
+
+
+def parameter_binding(
+    parameter: Internal_Parameter_Constructor,
+    context: ModelUnitContext | None,
+    *,
+    is_event_delay: bool,
+) -> tuple[list[int | float], str]:
+    """Bind the values and unit together for compilation and model updates."""
+    if is_event_delay:
+        return _delay_binding(
+            initial_quantity_options(parameter), context or ModelUnitContext()
+        )
+    unit = (
+        f"per_{context.get_sbml_time_units_id()}"
+        if context is not None
+        else "dimensionless"
+    )
+    return parameter_values(parameter, context), unit
 
 
 def parameter_magnitude(value: Quantity, context: ModelUnitContext) -> float:

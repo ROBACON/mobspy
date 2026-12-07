@@ -217,6 +217,7 @@ class ParameterUsedInfo:
     object: Any = None
     # Native initial amounts, indexed in the same order as the parameter values.
     initial_amounts: list[int | float] | None = None
+    is_event_delay: bool = False
 
 
 # --- Composite structures ---
