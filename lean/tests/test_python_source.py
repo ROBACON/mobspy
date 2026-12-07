@@ -1,7 +1,9 @@
 """Source-only edits must invalidate a previously successful Lake build."""
 
+import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -12,15 +14,94 @@ ORDER_OPERATORS = Path("mobspy/dsl/order_operators.py")
 EXPANSION = Path("mobspy/compiler/expansion.py")
 RATES = Path("mobspy/expressions/rate_functions.py")
 CONVERSION = Path("mobspy/results/process_data.py")
+LOGIC = Path("mobspy/dsl/logic_operators.py")
+EVENTS = Path("mobspy/dsl/event_functions.py")
 NODES = Path("mobspy/expressions/nodes.py")
 SCALING = Path("mobspy/units/scaling.py")
 TYPES = Path("mobspy/types.py")
+TRAJECTORY = Path("mobspy/sbml/trajectory.py")
 RUNNER = Path("mobspy/sbml/runner.py")
+
+
+def source_inputs():
+    config = tomllib.loads((LEAN / "lakefile.toml").read_text(encoding="utf-8"))
+    paths = {f["name"]: (LEAN / f["path"]).resolve() for f in config["input_file"]}
+    library = next(lib for lib in config["lean_lib"] if lib["name"] == "MobsPySource")
+    return {paths[name] for name in library["needs"]}
+
+
+def test_extracted_python_files_are_tracked_by_lake():
+    tracked = source_inputs()
+    for module in (LEAN / "MobsPySource").rglob("*.lean"):
+        text = module.read_text(encoding="utf-8")
+        for path in re.findall(r'python\w*%\s*"([^"]+\.py)"', text):
+            assert (module.parent / path).resolve() in tracked, (module.name, path)  # noqa: S101
 
 
 @pytest.mark.parametrize(
     ("target", "original", "mutation", "proof"),
     [
+        (
+            TRAJECTORY,
+            "            advance_to(deadline)",
+            "            advance_to(deadline)\n            advance_to(deadline)",
+            "TrajectoryWindows",
+        ),
+        (
+            TRAJECTORY,
+            "return start + width * (index / steps)",
+            "return width * (index / steps)",
+            "TrajectoryWindows",
+        ),
+        (
+            Path("mobspy/units/parameters.py"),
+            "amount = amounts[index]",
+            "amount = amounts[0]",
+            "InitialSweeps",
+        ),
+        (
+            EXPANSION,
+            "if family in species.get_references()",
+            "if family not in species.get_references()",
+            "FamilySelection",
+        ),
+        (
+            Path("mobspy/compiler/compiler.py"),
+            "bindings[target] = parameter",
+            'bindings["target"] = parameter',
+            "InitialBindings",
+        ),
+        (
+            EVENTS,
+            "for wildcard in (True, False):",
+            "for wildcard in (False, True):",
+            "EventTargets",
+        ),
+        (LOGIC, "else value / volume", "else value * volume", "Conditions"),
+        (
+            EVENTS,
+            'f"({value}/c1)"',
+            'f"({value}*c1)"',
+            "EventAssignments",
+        ),
+        (
+            RATES,
+            "reactant_string_list[index],",
+            "reactant_string_list[len(reactant_string_list) - 1 - index],",
+            "CallableBinding",
+        ),
+        (
+            RUNNER,
+            "values[:first, column] < 0",
+            "values[:first, column] < 1",
+            "NegativeSamples",
+        ),
+        (
+            NODES,
+            'f"({operation})*c1" if per_volume else operation',
+            'f"({operation})/c1" if per_volume else operation',
+            "StochasticRateUnits",
+        ),
         (
             EXPANSION,
             "if not choices:",
@@ -131,6 +212,17 @@ RUNNER = Path("mobspy/sbml/runner.py")
         ),
     ],
     ids=[
+        "advance-twice-before-yield",
+        "restart-reporting-clock",
+        "always-bind-first-initial-amount",
+        "select-unrelated-stocks",
+        "lose-per-species-parameter-binding",
+        "wildcards-overwrite-specific-event-targets",
+        "multiply-guard-threshold-by-volume",
+        "multiply-event-amount-by-volume",
+        "reverse-callback-arguments",
+        "reject-valid-zero-particle-samples",
+        "divide-a-concentration-rate-by-volume",
         "accept-empty-product-pools",
         "always-copy-first-parent",
         "always-change-first-axis",
@@ -158,19 +250,10 @@ def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof)
         project,
         ignore=shutil.ignore_patterns(".lake", "__pycache__", ".pytest_cache"),
     )
-    for source in [
-        COUNTER,
-        RUNNER,
-        EXPANSION,
-        ORDER_OPERATORS,
-        TYPES,
-        RATES,
-        SCALING,
-        NODES,
-        CONVERSION,
-    ]:
-        (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(LEAN.parent / source, tmp_path / source)
+    for source in source_inputs():
+        destination = tmp_path / source.relative_to(LEAN.parent)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
     command = ["lake", "build", "MobsPySource"]
     subprocess.run(command, cwd=project, check=True)  # noqa: S603
 

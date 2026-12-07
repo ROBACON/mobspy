@@ -40,4 +40,8 @@ elab "pythonYieldedFromFile% " path:str name:str : term => do
   let json ← readSource "generator" path.getString name.getString
   return toExpr (← Lean.ofExcept (fromJson? (α := Function) json))
 
+elab "pythonGeneratorSteps% " path:str name:str : term => do
+  let json ← readSource "generatorSteps" path.getString name.getString
+  return toExpr (← Lean.ofExcept (fromJson? (α := GeneratorFunction) json))
+
 end PythonFragment

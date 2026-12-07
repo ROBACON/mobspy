@@ -4,12 +4,11 @@
 
 import json
 import subprocess
-from fractions import Fraction
 from xml.etree import ElementTree as ET
 
 import basico
 import pytest
-from sbml_rates import LEAN, MATH, SBML, VOLUME, declared_symbols, expression
+from sbml_rates import LEAN, MATH, SBML, VOLUME, declared_symbols, expression, rows
 
 from mobspy import BaseSpecies, Simulation, Zero, u
 from mobspy.compiler import expansion
@@ -34,18 +33,6 @@ def family_model(counts, unit, method):
     sim.volume = VOLUME * u.liter
     sim.simulation_method = method
     return sim.generate_sbml()[0]
-
-
-def rows(reaction, side):
-    refs = reaction.findall(f"{SBML}listOf{side}/{SBML}speciesReference")
-    result = []
-    for ref in refs:
-        copies = Fraction(ref.attrib["stoichiometry"])
-        assert copies.denominator == 1
-        assert copies >= 0
-        assert ref.attrib["constant"] == "true"
-        result.append((int(copies), ref.attrib["species"]))
-    return result
 
 
 def check_export(checker, xml, counts, unit):

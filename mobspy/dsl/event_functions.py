@@ -12,7 +12,7 @@ from mobspy.units.handler import convert_counts as uh_convert_counts
 from mobspy.units.handler import convert_time as uh_convert_time
 
 if TYPE_CHECKING:
-    from mobspy.types import EventsForSbml
+    from mobspy.types import ConcreteSpeciesId, EventsForSbml
 
 from pint import Quantity
 
@@ -53,8 +53,6 @@ def format_event_dictionary_for_sbml(  # noqa: PLR0913  # complex function signa
     """
     species_in_events: set[str] = set()
 
-    _convert_trigger_counts(event_list, ctx)
-
     reformed_event_list = _build_reformed_event_list(
         event_list,
         characteristics_to_object,
@@ -73,28 +71,6 @@ def format_event_dictionary_for_sbml(  # noqa: PLR0913  # complex function signa
     return events_for_sbml, species_in_events
 
 
-def _convert_trigger_counts(
-    event_list: list[SimulationEventData],
-    ctx: CompilationContext,
-) -> None:
-    """Convert Quantity values inside event triggers to model units."""
-    for ev in event_list:
-        if ev.trigger != "true":
-            if isinstance(ev.trigger, str):
-                raise EventError(
-                    "Event trigger must be a condition object, "
-                    f"got string: {ev.trigger!r}"
-                )
-            for i, e in enumerate(ev.trigger.operation):
-                if isinstance(e, Quantity):
-                    ev.trigger.operation[i] = uh_convert_counts(
-                        e,
-                        ctx.volume,
-                        ctx.dimension,
-                        model_context=ctx.model_context,
-                    )
-
-
 def _build_reformed_event_list(
     event_list: list[SimulationEventData],
     characteristics_to_object: dict[str, Any],
@@ -106,6 +82,10 @@ def _build_reformed_event_list(
     reformed_event_list: list[SimulationEventData] = []
 
     for ev in event_list:
+        if isinstance(ev.trigger, str) and ev.trigger != "true":
+            raise EventError(
+                f"Event trigger must be a condition object, got string: {ev.trigger!r}"
+            )
         if not ev.event_counts:
             continue
 
@@ -117,15 +97,10 @@ def _build_reformed_event_list(
 
         event_dictionary: dict[str, int | float | str] = {}
 
-        _process_all_char_assignments(
-            ev,
+        assert isinstance(ev.event_counts, list)  # noqa: S101  # compiler input before expansion
+        _write_event_assignments(
             event_dictionary,
-            characteristics_to_object,
-            ctx,
-        )
-        _process_specific_assignments(
-            ev,
-            event_dictionary,
+            ev.event_counts,
             characteristics_to_object,
             parameters_in_events,
             ctx,
@@ -151,7 +126,7 @@ def _build_reformed_event_list(
                     event_time=converted_time,
                     event_counts=event_dictionary,
                     trigger=ev.trigger.generate_string(
-                        characteristics_to_object, to_sort=True
+                        characteristics_to_object, ctx, to_sort=True
                     ),
                 )
             )
@@ -159,90 +134,81 @@ def _build_reformed_event_list(
     return reformed_event_list
 
 
-def _process_all_char_assignments(
-    ev: SimulationEventData,
-    event_dictionary: dict[str, int | float | str],
-    characteristics_to_object: dict[str, Any],
+def _event_assignment_formula(
+    species: str, value: str, per_volume: bool, volume: int | float, additive: bool
+) -> str:
+    """Assign a native concentration to an SBML species in compartment c1."""
+    concentration = value if per_volume or volume == 1 else f"({value}/c1)"
+    return f"({species}+{concentration})" if additive else concentration
+
+
+def _event_assignment(
+    species: str,
+    quantity: Any,
+    parameters: set[mp_Mobspy_Parameter],
     ctx: CompilationContext,
-) -> None:
-    """Process event counts that use the ALL_CHAR wildcard."""
-    assert isinstance(ev.event_counts, list)  # noqa: S101  # type narrowing assert
-    for ec in ev.event_counts:
-        if ALL_CHAR not in ec["characteristics"]:
-            continue
-        temp_char = set(ec["characteristics"])
-        temp_char.remove(ALL_CHAR)
-        species_ids = ssg_construct_all_species_ids(
-            ec["species"],
-            temp_char,
+) -> str:
+    if isinstance(quantity, str):
+        # String expressions already use SBML species and parameter coordinates.
+        for token in re_split(r", |-|!|\*|\+|/|\)|\(| ", quantity):
+            name = token.strip()
+            if name in ctx.parameter_exist:
+                parameters.add(ctx.parameter_exist[name])
+        return quantity
+
+    additive = isinstance(quantity, Delta)
+    value = quantity.value if additive else quantity
+    if isinstance(value, mp_Mobspy_Parameter):
+        parameters.add(value)
+        units = Quantity(1, value.original_unit) if value.has_units() else 1
+        # Validate the declared units even though the value remains symbolic.
+        uh_convert_counts(units, 1, ctx.dimension, model_context=ctx.model_context)
+        token = value.name
+    else:
+        units = value
+        # At unit volume this converts units while preserving an amount or
+        # concentration's numerical basis. The renderer handles volume once.
+        token = str(
+            uh_convert_counts(value, 1, ctx.dimension, model_context=ctx.model_context)
+        )
+    per_volume = isinstance(units, Quantity) and "[length]" in units.dimensionality
+    return _event_assignment_formula(species, token, per_volume, ctx.volume, additive)
+
+
+def _event_targets(
+    entry: dict[str, Any], wildcard: bool, characteristics_to_object: dict[str, Any]
+) -> list[ConcreteSpeciesId]:
+    if wildcard:
+        return ssg_construct_all_species_ids(
+            entry["species"],
+            set(entry["characteristics"]) - {ALL_CHAR},
             characteristics_to_object,
         )
-        for sid in species_ids:
-            d = sid.to_sbml_id()
-            if isinstance(ec["quantity"], Delta):
-                raw = ec["quantity"].value
-                converted = uh_convert_counts(
-                    raw,
-                    ctx.volume,
-                    ctx.dimension,
-                    model_context=ctx.model_context,
-                )
-                event_dictionary[d] = f"{d} + {converted}"
-            elif not isinstance(ec["quantity"], str):
-                event_dictionary[d] = uh_convert_counts(
-                    ec["quantity"],
-                    ctx.volume,
-                    ctx.dimension,
-                    model_context=ctx.model_context,
-                )
-            else:
-                event_dictionary[d] = ec["quantity"]
+    return [
+        ssg_construct_species_id(
+            entry["species"], entry["characteristics"], characteristics_to_object
+        )
+    ]
 
 
-def _process_specific_assignments(
-    ev: SimulationEventData,
-    event_dictionary: dict[str, int | float | str],
+def _write_event_assignments(
+    assignments: dict[str, int | float | str],
+    entries: list[dict[str, Any]],
     characteristics_to_object: dict[str, Any],
-    parameters_in_events: set[mp_Mobspy_Parameter],
+    parameters: set[mp_Mobspy_Parameter],
     ctx: CompilationContext,
 ) -> None:
-    """Process event counts that target specific characteristics."""
-    assert isinstance(ev.event_counts, list)  # noqa: S101  # type narrowing assert
-    for ec in ev.event_counts:
-        if ALL_CHAR in ec["characteristics"]:
-            continue
-        dummy_key = ssg_construct_species_id(
-            ec["species"],
-            ec["characteristics"],
-            characteristics_to_object,
-        ).to_sbml_id()
-        if isinstance(ec["quantity"], Delta):
-            raw = ec["quantity"].value
-            converted = uh_convert_counts(
-                raw,
-                ctx.volume,
-                ctx.dimension,
-                model_context=ctx.model_context,
-            )
-            event_dictionary[dummy_key] = f"{dummy_key} + {converted}"
-        elif not isinstance(ec["quantity"], str):
-            if isinstance(ec["quantity"], mp_Mobspy_Parameter):
-                parameters_in_events.add(ec["quantity"])
-                event_dictionary[dummy_key] = ec["quantity"].name
-            else:
-                event_dictionary[dummy_key] = uh_convert_counts(
-                    ec["quantity"],
-                    ctx.volume,
-                    ctx.dimension,
-                    model_context=ctx.model_context,
-                )
-        else:
-            if ctx.parameter_exist:
-                for token in re_split(r", |-|!|\*|\+|/|\)|\(| ", ec["quantity"]):
-                    name = token.strip()
-                    if name and name in ctx.parameter_exist:
-                        parameters_in_events.add(ctx.parameter_exist[name])
-            event_dictionary[dummy_key] = ec["quantity"]
+    """Apply wildcard defaults first, then overwrite them with specific assignments."""
+    for wildcard in (True, False):
+        for entry in entries:
+            if (ALL_CHAR in entry["characteristics"]) == wildcard:
+                for species in _event_targets(
+                    entry, wildcard, characteristics_to_object
+                ):
+                    key = species.to_sbml_id()
+                    assignments[key] = _event_assignment(
+                        key, entry["quantity"], parameters, ctx
+                    )
 
 
 def _assemble_events_for_sbml(

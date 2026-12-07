@@ -83,6 +83,10 @@ def construct_species_char_list(
     return species_char_list
 
 
+def _characteristic_choices(axis: Any, requested: str | None) -> list[str]:
+    return list(axis.get_characteristics()) if requested is None else [requested]
+
+
 def construct_all_combinations(
     spe_or_reactiong_object: Any,
     characteristics: set[str] | str,
@@ -120,11 +124,10 @@ def construct_all_combinations(
     )
 
     list_of_all_possibilities: list[list[Any]] = [[spe_object]]
-    for obj in ordered_references_list:
-        if obj in objects_to_characteristic:
-            list_of_all_possibilities.append([objects_to_characteristic[obj]])
-        else:
-            list_of_all_possibilities.append(list(obj.get_characteristics()))
+    list_of_all_possibilities.extend(
+        _characteristic_choices(obj, objects_to_characteristic.get(obj))
+        for obj in ordered_references_list
+    )
 
     to_return: list[Any] = []
     for i in itertools_product(*list_of_all_possibilities):

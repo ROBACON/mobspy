@@ -39,10 +39,7 @@ def comprehension(element, generators):
                 }
             }
 
-    if not all(
-        isinstance(g.target, ast.Name) and not g.ifs and not g.is_async
-        for g in generators
-    ):
+    if not all(isinstance(g.target, ast.Name) and not g.is_async for g in generators):
         raise unsupported(generators[0])
     # Python evaluates the outer iterable in the enclosing frame. Subsequent
     # iterables can only read comprehension targets that have already been bound.
@@ -53,8 +50,14 @@ def comprehension(element, generators):
         if index and reads & (targets - bound):
             raise unsupported(generator.iter)
         bound.add(generator.target.id)
+        for condition in generator.ifs:
+            reads = {n.id for n in ast.walk(condition) if isinstance(n, ast.Name)}
+            if reads & (targets - bound):
+                raise unsupported(condition)
     body = {"singleton": {"value": expr(element)}}
     for generator in reversed(generators):
+        for condition in reversed(generator.ifs):
+            body = {"ite": {"test": expr(condition), "yes": body, "no": "emptyList"}}
         body = {
             "flatFor": {
                 "name": generator.target.id,
@@ -67,6 +70,13 @@ def comprehension(element, generators):
 
 def sequence_expr(node):  # noqa: PLR0911  # One translation per expression form.
     match node:
+        case ast.List(elts=[head, ast.Starred(value=tail)]):
+            return {
+                "add": {
+                    "left": {"singleton": {"value": expr(head)}},
+                    "right": expr(tail),
+                }
+            }
         case ast.List(elts=[value]):
             return {"singleton": {"value": expr(value)}}
         case ast.BinOp(left=a, op=ast.Add(), right=b):
@@ -112,6 +122,8 @@ def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
             return {"subtractInt": {"left": expr(a), "right": expr(b)}}
         case ast.BinOp(left=a, op=ast.Pow(), right=b):
             return {"power": {"base": expr(a), "exponent": expr(b)}}
+        case ast.Compare(left=a, ops=[ast.Lt()], comparators=[b]):
+            return {"lessThan": {"left": expr(a), "right": expr(b)}}
         case ast.Compare(left=a, ops=[ast.Gt()], comparators=[b]):
             return {"above": {"left": expr(a), "right": expr(b)}}
         case ast.Compare(left=a, ops=[ast.Eq()], comparators=[b]):
@@ -143,6 +155,34 @@ def formatted_string(parts):
 
 def table_expr(node):
     match node:
+        case ast.BinOp(
+            left=ast.Call(func=ast.Name(id="set"), args=[items], keywords=[]),
+            op=ast.Sub(),
+            right=ast.Set(elts=[key]),
+        ):
+            return {"withoutKey": {"collection": expr(items), "key": expr(key)}}
+        case ast.DictComp(
+            key=ast.Name(id=key),
+            value=body,
+            generators=[
+                ast.comprehension(
+                    target=ast.Tuple(elts=[ast.Name(id=i), ast.Name(id=k)]),
+                    iter=ast.Call(
+                        func=ast.Name(id="enumerate"), args=[values], keywords=[]
+                    ),
+                    ifs=[],
+                    is_async=0,
+                )
+            ],
+        ) if key == k and i != k:
+            return {
+                "enumeratedTable": {
+                    "index": i,
+                    "key": k,
+                    "values": expr(values),
+                    "body": expr(body),
+                }
+            }
         case ast.DictComp(
             key=ast.Name(id=key),
             value=body,
@@ -199,8 +239,34 @@ def table_expr(node):
             return numeric_expr(node)
 
 
+def argument_list(values):
+    result = "emptyList"
+    for value in values:
+        result = {
+            "concatLists": {"left": result, "right": {"singleton": {"value": value}}}
+        }
+    return result
+
+
 def object_expr(node):  # noqa: PLR0911  # One translation per expression form.
     match node:
+        case ast.Call(
+            func=ast.Name(id=name) as callee, args=args, keywords=[first, *rest]
+        ) if getattr(callee, "resolved_import", False):
+            kws = [first, *rest]
+            if any(kw.arg is None for kw in kws):
+                raise unsupported(node)
+            pairs = [
+                {"pair": {"left": expr(ast.Constant(kw.arg)), "right": expr(kw.value)}}
+                for kw in kws
+            ]
+            return {
+                "invokeKeywords": {
+                    "name": name,
+                    "args": argument_list(map(expr, args)),
+                    "keywords": argument_list(pairs),
+                }
+            }
         case ast.Attribute(value=obj, attr=field):
             return {"attribute": {"owner": expr(obj), "field": field}}
         case ast.Call(func=ast.Attribute(value=obj, attr=name), args=[], keywords=[]):
@@ -242,9 +308,22 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
         case ast.Constant(value=None):
             return "noneLit"
         case ast.Subscript(
+            value=a,
+            slice=ast.Tuple(elts=[ast.Slice(lower=None, upper=stop, step=None), col]),
+        ) if stop is not None:
+            return {
+                "columnPrefix": {
+                    "matrix": expr(a),
+                    "stop": expr(stop),
+                    "column": expr(col),
+                }
+            }
+        case ast.Subscript(
             value=a, slice=ast.Slice(lower=None, upper=stop, step=None)
         ) if stop is not None:
             return {"sliceTo": {"values": expr(a), "stop": expr(stop)}}
+        case ast.Constant(value=b) if type(b) is bool:
+            return {"booleanLit": {"value": b}}
         case ast.Constant(value=n) if type(n) is int:
             return {"integer": {"value": n}}
         case ast.Call(func=ast.Name(id="round"), args=[x], keywords=[]):
@@ -267,6 +346,10 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             return {
                 "inStringSet": {"key": expr(k), "members": [m.value for m in members]}
             }
+        case ast.Compare(
+            left=x, ops=[ast.Is()], comparators=[ast.Constant(value=None)]
+        ):
+            return {"isNone": {"arg": expr(x)}}
         case ast.Compare(left=k, ops=[ast.In()], comparators=[d]):
             return {"contains": {"table": expr(d), "key": expr(k)}}
         case ast.Compare(left=k, ops=[ast.NotIn()], comparators=[d]):
@@ -539,8 +622,9 @@ def function(module, fn, captured=(), *, checked=False):
             vararg=None,
             kwonlyargs=[],
             kwarg=None,
-            defaults=[],
-        ):
+            defaults=defaults,
+        ) if all(isinstance(d, ast.Constant) and d.value is None for d in defaults):
+            # Reflected calls still supply every positional argument.
             params = [arg.arg for arg in args]
         case _:
             raise unsupported(fn)
@@ -557,6 +641,7 @@ def function(module, fn, captured=(), *, checked=False):
         "round",
         "int",
         "range",
+        "set",
         "len",
         "zip",
         "enumerate",
@@ -622,11 +707,71 @@ def closure(module, name):
             raise unsupported(outer)
 
 
+def generator_steps(module, name):
+    """Reflect for loops, one-argument callback statements and yielded nullary calls."""
+    (fn,) = [
+        n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == name
+    ]
+    args = fn.args
+    if (
+        fn.decorator_list
+        or getattr(fn, "type_params", [])
+        or args.posonlyargs
+        or args.vararg
+        or args.kwonlyargs
+        or args.kwarg
+        or args.defaults
+    ):
+        raise unsupported(fn)
+    params = [arg.arg for arg in args.args]
+
+    def block_steps(statements, scope):
+        result = None
+        for st in reversed(statements):
+            match st:
+                case ast.For(
+                    target=ast.Name(id=var), iter=ast.Name(id=src), body=body, orelse=[]
+                ) if src in scope and var not in scope:
+                    step = {
+                        "forEach": {
+                            "name": var,
+                            "source": src,
+                            "body": block_steps(body, scope | {var}),
+                        }
+                    }
+                case ast.Expr(
+                    value=ast.Yield(
+                        value=ast.Call(func=ast.Name(id=cb), args=[], keywords=[])
+                    )
+                ) if cb in params:
+                    step = {"yieldCall": {"callback": cb}}
+                case ast.Expr(
+                    value=ast.Call(
+                        func=ast.Name(id=cb), args=[ast.Name(id=arg)], keywords=[]
+                    )
+                ) if cb in params and arg in scope:
+                    step = {"invoke": {"callback": cb, "arg": arg}}
+                case _:
+                    raise unsupported(st)
+            result = (
+                step
+                if result is None
+                else {"sequence": {"left": step, "right": result}}
+            )
+        if result is None:
+            raise unsupported(fn)
+        return result
+
+    body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+    return {"params": params, "body": block_steps(body, set(params))}
+
+
 if __name__ == "__main__":
     reader = {
         "function": extract,
         "checked": lambda module, name: extract(module, name, checked=True),
         "generator": finite_generator,
+        "generatorSteps": generator_steps,
         "fields": record_fields,
         "closure": closure,
     }[sys.argv[1]]

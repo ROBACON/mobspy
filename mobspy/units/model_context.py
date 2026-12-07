@@ -13,6 +13,7 @@ import libsbml as sbml
 from pint import DimensionalityError, Quantity, Unit
 from scipy.constants import N_A
 
+from mobspy.dsl.mobspy_parameters import initial_quantity_options
 from mobspy.exceptions import UnitError
 from mobspy.expressions.evaluation import OverrideQuantity
 from mobspy.units.registry import u as _mobspy_u
@@ -230,7 +231,7 @@ class ModelUnitContext:
         has_substance_units = False
         if species_counts is not None:
             for count in species_counts:
-                q = count.get("quantity")
+                q = initial_quantity_options(count.get("quantity"))[0]
                 if not isinstance(q, Quantity):
                     continue
                 dim_dict = dict(q.dimensionality)
@@ -420,7 +421,7 @@ class ModelUnitContext:
 
     def create_sbml_unit_definitions(self, model: Any) -> None:
         """Create UnitDefinition elements on an SBML model object."""
-        # Time unit (always create, even for "second")
+        # Native time, substance and volume units
         time_id = self.get_sbml_time_units_id()
         _create_unit_def(model, time_id, self.time_unit)
 
@@ -431,7 +432,6 @@ class ModelUnitContext:
             sub_id = self.get_sbml_substance_units_id()
             _create_unit_def(model, sub_id, self.substance_unit)
 
-        # Volume unit (always create)
         vol_id = self.get_sbml_volume_units_id()
         _create_unit_def(model, vol_id, self.volume_unit)
 
@@ -673,6 +673,12 @@ def _sanitize_sbml_id(unit_str: str) -> str:
 def _create_unit_def(model: Any, unit_id: str, pint_unit: Unit) -> None:
     """Create an SBML UnitDefinition from a Pint unit, using the lookup table."""
     unit_str = str(pint_unit)
+
+    # Built-in unit kinds are valid references and cannot be redefined.
+    if sbml.UnitKind_isValidUnitKindString(
+        unit_id, model.getLevel(), model.getVersion()
+    ):
+        return
 
     # Try direct lookup first
     components = _PINT_TO_SBML.get(unit_str)

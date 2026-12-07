@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from mobspy.constants import ALL_CHAR
 from mobspy.exceptions import CompilationError, ReactionError
-from mobspy.types import CompilationContext, ConcreteSpeciesId, ReactionData
+from mobspy.species_names import encode_species
+from mobspy.types import CompilationContext, ReactionData
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -174,6 +175,16 @@ def construct_reactant_structures(
     ]
 
 
+def _reactant_identifiers(reactants: tuple[list[Any], ...]) -> list[str]:
+    """Encode the concrete occurrences in their selected order."""
+    return [
+        encode_species([reactant[0].get_name(), *reactant[1:]])
+        if len(reactant) > 1
+        else reactant[0].get_name()
+        for reactant in reactants
+    ]
+
+
 def construct_order_structure(
     species_order_list: list[tuple[Any, Any]],
     current_species_string_list: tuple[Any, ...],
@@ -277,6 +288,17 @@ def construct_single_reaction_for_sbml(
     return to_return
 
 
+def _inheriting_species(family: Any, inventory: list[Any]) -> list[Any]:
+    return [species for species in inventory if family in species.get_references()]
+
+
+def _reactant_positions(
+    group: tuple[Any, Any], pool: list[dict[str, Any]], copies: int
+) -> tuple[list[tuple[Any, Any]], list[list[dict[str, Any]]]]:
+    """Each copy occupies its own Cartesian position with the same read-only pool."""
+    return [group] * copies, [pool] * copies
+
+
 def get_involved_species(
     reaction: Reactions, meta_species_in_model: list[Any]
 ) -> tuple[list[tuple[Any, Any]], list[list[dict[str, Any]]]]:
@@ -301,32 +323,29 @@ def get_involved_species(
     base_species_order: list[tuple[Any, Any]] = []
 
     for reactant in reaction.reactants:
-        flag_absent_reactant = False
-        for _ in range(reactant["stoichiometry"]):
-            species_for_reactant: list[dict[str, Any]] = []
-            base_species_order.append((reactant["object"], reactant["label"]))
-
-            for species in meta_species_in_model:
-                if reactant["object"] in species.get_references():
-                    species_for_reactant.append(
-                        {
-                            "object": species,
-                            "characteristics": reactant["characteristics"],
-                            "stoichiometry": reactant["stoichiometry"],
-                        }
-                    )
-                    flag_absent_reactant = True
-
-            if not flag_absent_reactant:
-                raise CompilationError(
-                    f"Species {reactant['object']} or any"
-                    " inheritors were not found"
-                    " in model \n"
-                    f"For reaction {reaction} \n"
-                    "Please add the species or remove the reaction"
-                )
-
-            reactant_species_combination_list.append(species_for_reactant)
+        copies = reactant["stoichiometry"]
+        if copies <= 0:
+            continue
+        owners = _inheriting_species(reactant["object"], meta_species_in_model)
+        if not owners:
+            raise CompilationError(
+                f"Species {reactant['object']} or any inheritors were not found"
+                f" in model \nFor reaction {reaction} \n"
+                "Please add the species or remove the reaction"
+            )
+        pool = [
+            {
+                "object": species,
+                "characteristics": reactant["characteristics"],
+                "stoichiometry": copies,
+            }
+            for species in owners
+        ]
+        order, pools = _reactant_positions(
+            (reactant["object"], reactant["label"]), pool, copies
+        )
+        base_species_order.extend(order)
+        reactant_species_combination_list.extend(pools)
 
     return base_species_order, reactant_species_combination_list
 
@@ -404,6 +423,7 @@ def create_all_reactions(
                 for reactant_string_list in iterator_for_combinations(
                     reactant_species_string_combination_list
                 ):
+                    reactant_strings = _reactant_identifiers(reactant_string_list)
                     product_object_list = construct_product_structure(reaction)
                     order_structure = construct_order_structure(
                         base_species_order, reactant_string_list
@@ -425,20 +445,10 @@ def create_all_reactions(
                                 reaction.rate, reaction
                             )
 
-                        reactant_strings = [
-                            ConcreteSpeciesId(
-                                base=reactant[0].get_name(),
-                                characteristics=tuple(reactant[1:]),
-                            ).to_sbml_id()
-                            if len(reactant) > 1
-                            else reactant[0].get_name()
-                            for reactant in reactant_string_list
-                        ]
-
                         try:
                             rate_string, parameters_in_reaction = (
                                 fr_extract_reaction_rate(
-                                    list(combination_of_reactant_species),
+                                    reactant_string_list,
                                     reactant_strings,
                                     reaction.rate,
                                     reaction_rate_arguments,

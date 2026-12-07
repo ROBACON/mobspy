@@ -1,8 +1,8 @@
 import MobsPy.ResultQuery
 
 /-! Reconstruction of backend concentration columns for one simulation segment.
-A segment is a stage or one chunk of a conditional stage. Its seed is the
-actual initial state submitted for this segment, after any handoff. -/
+A segment is one simulation stage, including all its reporting windows. Its seed
+is the actual initial state submitted for this stage, after any handoff. -/
 
 namespace MobsPy.Reconstruction
 

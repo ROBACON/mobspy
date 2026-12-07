@@ -104,7 +104,7 @@ from mobspy.units.handler import (
     extract_length_dimension as uh_extract_length_dimension,
 )
 from mobspy.units.model_context import ModelUnitContext
-from mobspy.units.parameters import parameter_values
+from mobspy.units.parameters import initial_amounts, parameter_values
 from mobspy.units.registry import u
 
 if TYPE_CHECKING:
@@ -483,12 +483,21 @@ class Simulation(
         unit = self.compiled_model.parameters.get(name, (0, "dimensionless"))[1]
         if name in self.compiled_model.parameters:
             self.compiled_model.parameters[name] = (values[0], unit)
-        for location in info.used_in:
-            if location in self.compiled_model.species:
-                self.compiled_model.species[location] = parameter_values(
-                    parameter, self._model_context, counts=True
-                )[0]
+        targets = info.used_in.intersection(self.compiled_model.species)
+        if targets:
+            info.initial_amounts = self._initial_amounts(parameter)
+            for location in targets:
+                self.compiled_model.species[location] = info.initial_amounts[0]
         self.compiled_model.parameter_objects[name] = parameter
+
+    def _initial_amounts(self, quantity: TypingAny) -> list[int | float]:
+        return initial_amounts(
+            quantity,
+            self.compiled_model.parameters["volume"][0],
+            self.dimension,
+            self._model_context,
+            self._runtime_parameters.get("rate_type") or "stochastic",
+        )
 
     def _update_species(self, arg: TypingAny) -> None:
         """Update species counts in the compiled model."""
@@ -499,37 +508,30 @@ class Simulation(
             construct_species_id as sp_construct_species_id,
         )
         from mobspy.constants import ALL_CHAR as _ALL  # noqa: PLC0415
-        from mobspy.units.handler import (  # noqa: PLC0415  # circular import avoidance
-            convert_counts as uh_convert_counts_fn,
-        )
 
-        volume = self.compiled_model.parameters["volume"][0]
-        dimension = self.__dict__["dimension"]
-        model_context = getattr(self, "_model_context", None)
-
-        spe_count = uh_convert_counts_fn(
-            arg[1], volume, dimension, model_context=model_context
-        )
+        spe_count = self._initial_amounts(arg[1])[0]
 
         if isinstance(arg[0], str):
-            name = normalize_species_key(arg[0])
-            self.compiled_model.species[name] = spe_count
-            return
-
-        query = arg[0].get_query_characteristics()
-        if _ALL in query:
-            spe_ids = sp_construct_all_species_ids(
-                arg[0], query, self.orthogonal_vector_structure
-            )
-            for sid in spe_ids:
-                self.compiled_model.species[sid.to_sbml_id()] = spe_count
+            targets = [normalize_species_key(arg[0])]
         else:
-            spe_string = sp_construct_species_id(
-                arg[0],
-                query,
-                self.orthogonal_vector_structure,
-            ).to_sbml_id()
-            self.compiled_model.species[spe_string] = spe_count
+            query = arg[0].get_query_characteristics()
+            if _ALL in query:
+                targets = [
+                    sid.to_sbml_id()
+                    for sid in sp_construct_all_species_ids(
+                        arg[0], query, self.orthogonal_vector_structure
+                    )
+                ]
+            else:
+                targets = [
+                    sp_construct_species_id(
+                        arg[0], query, self.orthogonal_vector_structure
+                    ).to_sbml_id()
+                ]
+        for name in targets:
+            self.compiled_model.species[name] = spe_count
+        for parameter in self.model_parameters.values():
+            parameter.used_in.difference_update(targets)
 
     def compile(self, verbose: bool = True) -> str | None:
         """

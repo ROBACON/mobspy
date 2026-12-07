@@ -110,7 +110,11 @@ Before simulating, you might want to use the compile method from the Simulation 
 
 MobsPy generates an SBML string for each model. The SBML string is passed to basiCO (COPASI in Python), and they handle the calculations. MobsPy returns the data to the user in the Simulation object and a JSON file.
 
-For the rates, MobsPy considers mass action kinetics as default. For different, more complex rates, one can use strings.
+A numeric rate is a mass-action coefficient. For example, `A >> B @ 5` has particle flux `5*N_A` in an item model, so it stops when A runs out. To specify a whole kinetic law you can use a rate expression such as `A >> B @ RateExpression(5)`, with `RateExpression` imported from `mobspy.expressions.rate_builder`. In an item/second model this example requests a constant particle flux of 5 per second, even when A is empty. String rate expressions are also supported and use the model’s internal units.
+
+For exact stochastic simulations the distinction matters. In `(A + A) >> C @ rate`, COPASI applies the repeated-reactant correction and the reaction can fire only while at least two A particles remain. In `(A + B) >> C @ rate`, each reactant occurs once. A custom law that only depends on A can keep firing after B is exhausted and produce negative B counts. Choose a law that vanishes when either required reactant is empty. For example, a two-substrate saturation law with positive constants `K_A` and `K_B` has particle flux `vmax * a / (K_A + a) * b / (K_B + b)`, where each substrate and its constant use the same units.
+
+MobsPy accepts custom laws and checks the samples COPASI returns for `stochastic`, `directmethod` and `tauleap` runs. If a concrete species has a negative particle count, the run raises `SimulationError` with the species name, count and solver time. A negative excursion entirely between reported samples can go undetected.
 
 # Compatibility
 

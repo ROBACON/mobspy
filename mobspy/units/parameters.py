@@ -2,18 +2,70 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pint import Quantity
 from scipy.constants import N_A
 
+from mobspy.dsl.mobspy_parameters import initial_quantity_options
 from mobspy.exceptions import ParameterError
+from mobspy.mobspy_logging import get_logger
+from mobspy.units.handler import convert_counts
 from mobspy.units.model_context import ModelUnitContext
 from mobspy.units.scaling import bound_value, parameter_target
 from mobspy.units.validation import real_magnitude
 
 if TYPE_CHECKING:
     from mobspy.dsl.mobspy_parameters import Internal_Parameter_Constructor
+
+
+_logger = get_logger(__name__)
+
+
+def _native_amounts(
+    options: tuple[Any, ...],
+    volume: float,
+    dimension: int | None,
+    context: ModelUnitContext | None,
+) -> list[int | float]:
+    return [convert_counts(option, volume, dimension, context) for option in options]
+
+
+def _initial_amounts(
+    native: list[int | float], rate_type: str, molar: bool
+) -> list[int | float]:
+    if rate_type == "deterministic" or molar:
+        return native
+    return [int(value) for value in native]
+
+
+def initial_amounts(
+    quantity: Any,
+    volume: float,
+    dimension: int | None,
+    context: ModelUnitContext | None,
+    rate_type: str,
+) -> list[int | float]:
+    """Bind each literal quantity once, in this stage's native substance units."""
+    options = initial_quantity_options(quantity)
+    native = _native_amounts(options, volume, dimension, context)
+    amounts = _initial_amounts(
+        native, rate_type, context is not None and context.substance_is_molar
+    )
+    if native != amounts:
+        _logger.warning("The stochastic simulation truncates fractional item counts")
+    return amounts
+
+
+def assign_initial_amounts(
+    species: dict[str, int | float],
+    targets: set[str] | list[str],
+    amounts: list[int | float],
+    index: int,
+) -> None:
+    amount = amounts[index]
+    for target in targets:
+        species[target] = amount
 
 
 def parameter_values(
@@ -23,9 +75,24 @@ def parameter_values(
     counts: bool = False,
 ) -> list[float]:
     """Resolve a sweep into model units, or initial amounts for count bindings."""
-    values = parameter.value if isinstance(parameter.value, list) else [parameter.value]
+    values = (
+        list(parameter.value)
+        if isinstance(parameter.value, (tuple, list))
+        else [parameter.value]
+    )
     if not values:
         raise ParameterError(f"Parameter {parameter.name!r} has an empty sweep")
+    if counts:
+        ctx = context or ModelUnitContext()
+        return [
+            real_magnitude(v)
+            for v in _native_amounts(
+                initial_quantity_options(parameter),
+                ctx.resolved_volume_magnitude,
+                ctx.dimension,
+                ctx,
+            )
+        ]
     if not parameter.has_units():
         return [real_magnitude(value) for value in values]
     ctx = context or ModelUnitContext()
@@ -33,11 +100,6 @@ def parameter_values(
         Quantity(value / parameter.conversion_factor, parameter.original_unit)
         for value in values
     ]
-    if counts:
-        return [
-            real_magnitude(ctx.convert_counts(value, ctx.resolved_volume_magnitude))
-            for value in quantities
-        ]
     return [parameter_magnitude(value, ctx) for value in quantities]
 
 

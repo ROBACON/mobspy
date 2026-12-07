@@ -53,6 +53,7 @@ from mobspy.dsl.event_functions import (
 from mobspy.dsl.mobspy_parameters import (
     Internal_Parameter_Constructor as mp_Mobspy_Parameter,
 )
+from mobspy.dsl.mobspy_parameters import initial_quantity_options
 from mobspy.dsl.species_constructors import EndFlagSpecies
 from mobspy.exceptions import CompilationError
 from mobspy.mobspy_logging import get_logger
@@ -74,9 +75,6 @@ from mobspy.types import (
     VolumeResolutionResult,
 )
 from mobspy.units.handler import (
-    convert_counts as uh_convert_counts,
-)
-from mobspy.units.handler import (
     convert_volume as uh_convert_volume,
 )
 from mobspy.units.handler import (
@@ -93,7 +91,11 @@ if TYPE_CHECKING:
         SpeciesForSbml,
     )
     from mobspy.units.model_context import ModelUnitContext
-from mobspy.units.parameters import parameter_values
+from mobspy.units.parameters import (
+    assign_initial_amounts,
+    initial_amounts,
+    parameter_values,
+)
 
 _logger = get_logger(__name__)
 
@@ -533,9 +535,10 @@ def _resolve_volume_and_dimension(
         dimension = 3
 
     for count in species_counts:
-        if isinstance(count["quantity"], Quantity):
+        sample = initial_quantity_options(count["quantity"])[0]
+        if isinstance(sample, Quantity):
             extracted = uh_extract_length_dimension(
-                str(count["quantity"].dimensionality), dimension
+                str(sample.dimensionality), dimension
             )
             if extracted:
                 dimension = extracted
@@ -550,6 +553,16 @@ def _resolve_volume_and_dimension(
     return volume, dimension, parameters_for_sbml
 
 
+def _bind_initial_parameter(
+    bindings: dict[str, str | None],
+    targets: set[str] | list[str],
+    parameter: str | None,
+) -> None:
+    """Only the parameter of the winning assignment may update a concrete species."""
+    for target in targets:
+        bindings[target] = parameter
+
+
 def _apply_count_to_species(
     quantity: Any,
     species_strings: set[str] | list[str],
@@ -559,34 +572,36 @@ def _apply_count_to_species(
     """Register a parameter if applicable, convert count, and assign."""
     if isinstance(quantity, mp_Mobspy_Parameter):
         acc.parameters_in_counts.add(quantity)
-        if quantity.name in acc.parameters_used:
-            acc.parameters_used[quantity.name].used_in.update(species_strings)
-        else:
+        if quantity.name not in acc.parameters_used:
             acc.parameters_used[quantity.name] = ParameterUsedInfo(
                 name=quantity.name,
                 values=parameter_values(quantity, ctx.model_context),
-                used_in=set(species_strings),
+                used_in=set(),
                 object=quantity,
             )
-
-    temp_count = (
-        parameter_values(quantity, ctx.model_context, counts=True)[0]
-        if isinstance(quantity, mp_Mobspy_Parameter)
-        else uh_convert_counts(
-            quantity, ctx.volume, ctx.dimension, model_context=ctx.model_context
+        info = acc.parameters_used[quantity.name]
+        if info.initial_amounts is None:
+            info.initial_amounts = initial_amounts(
+                quantity,
+                ctx.volume,
+                ctx.dimension,
+                ctx.model_context,
+                ctx.type_of_model,
+            )
+        amounts = info.initial_amounts
+    else:
+        amounts = initial_amounts(
+            quantity, ctx.volume, ctx.dimension, ctx.model_context, ctx.type_of_model
         )
-    )
-    uses_items = ctx.model_context is None or not ctx.model_context.substance_is_molar
-    if (
-        uses_items
-        and isinstance(temp_count, float)
-        and ctx.type_of_model != "deterministic"
-    ):
-        _logger.warning("The stochastic simulation truncates fractional item counts")
-        temp_count = int(temp_count)
-    for spe_str in species_strings:
-        acc.species_for_sbml[spe_str] = temp_count
-        acc.assigned_species.append(spe_str)
+
+    assign_initial_amounts(acc.species_for_sbml, species_strings, amounts, 0)
+    acc.assigned_species.extend(species_strings)
+    if isinstance(quantity, mp_Mobspy_Parameter) or acc.initial_parameters:
+        _bind_initial_parameter(
+            acc.initial_parameters,
+            species_strings,
+            quantity.name if isinstance(quantity, mp_Mobspy_Parameter) else None,
+        )
 
 
 def _assign_initial_counts(
@@ -646,6 +661,9 @@ def _assign_initial_counts(
             ctx,
         )
 
+    for species, parameter in acc.initial_parameters.items():
+        if parameter is not None:
+            parameters_used[parameter].used_in.add(species)
     return acc.assigned_species, acc.parameters_in_counts
 
 
@@ -708,7 +726,9 @@ def _build_events(
                 "ending_condition is required for continuous simulations"
             )
         end_event = EventData(
-            trigger=ctx.ending_condition.generate_string(orthogonal_vector_structure),
+            trigger=ctx.ending_condition.generate_string(
+                orthogonal_vector_structure, ctx
+            ),
             delay="0",
             assignments=[(END_FLAG_SPECIES_NAME, "1")],
         )
@@ -898,9 +918,10 @@ def compile_model(  # noqa: PLR0913  # complex function signature
 
     # Check for mole units in counts
     has_mole = any(
-        isinstance(count["quantity"], Quantity)
-        and "substance" in str(count["quantity"].dimensionality)
-        for count in species_counts
+        isinstance(q, Quantity) and "[substance]" in q.dimensionality
+        for q in (
+            initial_quantity_options(count["quantity"])[0] for count in species_counts
+        )
     )
 
     # --- Phase 3: Count assignment ---

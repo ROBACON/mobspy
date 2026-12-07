@@ -215,6 +215,8 @@ class ParameterUsedInfo:
     values: float | int | list[float | int] = 0
     used_in: set[str] = field(default_factory=set)
     object: Any = None
+    # Native initial amounts, indexed in the same order as the parameter values.
+    initial_amounts: list[int | float] | None = None
 
 
 # --- Composite structures ---
@@ -484,7 +486,7 @@ class Delta:
         S.at(10, {A: Delta(-50)})   # A -= 50 at t=10
     """
 
-    value: int | float
+    value: int | float | Quantity | Internal_Parameter_Constructor
 
 
 # --- Compiler result ---
@@ -703,6 +705,7 @@ class CountAccumulator:
 
     species_for_sbml: dict[str, int | float] = field(default_factory=dict)
     assigned_species: list[str] = field(default_factory=list)
+    initial_parameters: dict[str, str | None] = field(default_factory=dict)
     parameters_in_counts: set[Any] = field(default_factory=set)
     parameters_used: dict[str, Any] = field(default_factory=dict)
 

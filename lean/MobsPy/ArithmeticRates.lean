@@ -52,6 +52,17 @@ inductive Atom where
 
 abbrev Rate := Tree Atom
 
+/-- Bind default species references after the compiler resolves the input units. -/
+def resolveModes (resolve : Mode → Mode) : Rate → Rate
+  | .atom (.species x m) => .atom (.species x (resolve m))
+  | .atom a => .atom a
+  | .binary op l r => .binary op (resolveModes resolve l) (resolveModes resolve r)
+
+theorem resolveModes_id (e : Rate) : resolveModes id e = e := by
+  induction e with
+  | atom a => cases a <;> rfl
+  | binary op l r hl hr => simp [resolveModes, hl, hr]
+
 structure State where
   volume : Positive
   amount : String → Rat

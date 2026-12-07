@@ -131,12 +131,12 @@ def test_conditional_runner_keeps_first_flagged_row(monkeypatch):
         nonlocal calls
         calls += 1
         assert calls == 1, "The runner restarted after the flag had fired"
-        return pd.DataFrame(
+        yield pd.DataFrame(
             {"A": [9, 8, 7, 6], END_FLAG_SPECIES_NAME: [0, 0, 1, 0]},
             index=[0.0, 0.5, 0.5, 1.0],
         )
 
-    monkeypatch.setattr(runner, "__run_time_course", time_course)
+    monkeypatch.setattr(runner, "trajectory_windows", time_course)
     a = BaseSpecies(["A"])
     a(9)
     a >> Zero @ 1
@@ -162,7 +162,9 @@ def test_conditional_chunk_prefix(flags, expected):
 
 def test_empty_conditional_chunk_reports_failure(monkeypatch):
     empty = pd.DataFrame(columns=["A", END_FLAG_SPECIES_NAME])
-    monkeypatch.setattr(runner, "__run_time_course", lambda *_args: empty)
+    monkeypatch.setattr(
+        runner, "trajectory_windows", lambda *_args: (x for x in [empty])
+    )
     a = BaseSpecies(["A"])
     a(9)
     a >> Zero @ 1

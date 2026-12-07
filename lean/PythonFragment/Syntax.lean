@@ -10,14 +10,18 @@ open Lean (FromJson ToExpr)
 inductive Expr where
   | var (name : String)
   | functionRef (name : String)
+  | booleanLit (value : Bool)
   | integer (value : Int)
   | stringLit (text : String)
   | floatRatio (numerator : Int) (denominator : Nat)
   | noneLit
   | logicalNot (value : Expr)
   | above (left right : Expr)
+  | lessThan (left right : Expr)
+  | columnPrefix (matrix stop column : Expr)
   | sliceTo (values stop : Expr)
   | tableItems (key value : String) (table body : Expr)
+  | enumeratedTable (index key : String) (values body : Expr)
   | enumeratedReturn (index value : String) (values start test body fallback : Expr)
   | emptyList
   | add (left right : Expr)
@@ -36,6 +40,7 @@ inductive Expr where
   | attribute (owner : Expr) (field : String)
   | isInstance (value : Expr) (className : String)
   | invoke (name : String) (args : Expr)
+  | invokeKeywords (name : String) (args keywords : Expr)
   | methodArg (owner : Expr) (name : String) (arg : Expr)
   | method (owner : Expr) (name : String)
   | equals (left right : Expr)
@@ -49,7 +54,9 @@ inductive Expr where
   | lookup (table key : Expr)
   | roundInt (arg : Expr)
   | truncateInt (arg : Expr)
+  | isNone (arg : Expr)
   | isStr (arg : Expr)
+  | withoutKey (collection key : Expr)
   | inStringSet (key : Expr) (members : List String)
   | contains (table key : Expr)
   | missing (key table : Expr)
@@ -90,6 +97,20 @@ structure ClosureFunction where
   outer : Function
   localName : String
   inner : Function
+  deriving FromJson, ToExpr, Inhabited
+
+/-- The control flow of a generator with parameter callbacks and finite input
+iterables. Calls and yield points remain observable in this fragment. -/
+inductive GeneratorStmt where
+  | sequence (left right : GeneratorStmt)
+  | forEach (name source : String) (body : GeneratorStmt)
+  | invoke (callback arg : String)
+  | yieldCall (callback : String)
+  deriving FromJson, ToExpr, Inhabited
+
+structure GeneratorFunction where
+  params : List String
+  body : GeneratorStmt
   deriving FromJson, ToExpr, Inhabited
 
 end PythonFragment

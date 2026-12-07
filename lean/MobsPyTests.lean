@@ -1,4 +1,5 @@
 import MobsPy
+import MobsPyTests.ExitRates
 
 /-! Regression checks for species identifiers, unary expansion, stage transfer, and result queries. -/
 

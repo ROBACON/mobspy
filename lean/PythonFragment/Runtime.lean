@@ -18,6 +18,9 @@ inductive Value (K : Type) where
   | pair (a b : Value K)
   | list (xs : List (Value K))
   | range (stop : Nat)
+  | numericMatrix (columns : List (List Rat))
+  | numericVector (values : List Rat)
+  | boolVector (values : List Bool)
   | noneValue
   | boolean (b : Bool)
   | listRef
@@ -44,6 +47,7 @@ structure Globals (K : Type) where
   fromText : String → Option K := fun _ => none
   toText : K → Option String := fun _ => none
   functionCall : String → List (Value K) → Option (Value K) := fun _ _ => none
+  keywordCall : String → List (Value K) → List (Value K) → Option (Value K) := fun _ _ _ => none
   recordFields : String → Option (List String) := fun _ => none
 
 structure RecordValue (K : Type) where

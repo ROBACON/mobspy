@@ -291,7 +291,7 @@ class TestDeltaEvents:
         assert len(event.assignments) == 1
         variable, value = event.assignments[0]
         assert "A" in variable
-        assert "+ 100" in str(value)
+        assert value == f"({variable}+100)"
 
     def test_delta_negative(self) -> None:
         """Delta(-50) should produce 'species + -50' in SBML event."""
@@ -325,4 +325,4 @@ class TestDeltaEvents:
         assert len(event.assignments) == 1
         variable, value = event.assignments[0]
         assert "alive" in variable
-        assert "+ 50" in str(value)
+        assert value == f"({variable}+50)"

@@ -15,6 +15,7 @@ def integerConversion (convert : Rat → Int) : Value K → Option (Value K)
 
 def iterValues : Value K → Option (List (Value K))
   | .list xs => some xs
+  | .pair a b => some [a, b]
   | .range n => some ((List.range n).map fun (i : Nat) => .integer i)
   | .dictionary d => some (d.keys.map Value.string)
   | _ => none
@@ -59,6 +60,7 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .functionRef name => some (.callable name)
   | .integer i => some (.integer i)
   | .stringLit text => return .string (← f.globals.fromText text)
+  | .booleanLit b => return .boolean b
   | .floatRatio n d => return .finiteFloat (mkRat n d)
   | .noneLit => return .noneValue
   | .logicalNot value => do
@@ -70,6 +72,18 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let x ← eval f left >>= scalar
     let y ← eval f right >>= scalar
     return .boolean (decide (y < x))
+  | .lessThan left right => do
+    let x ← eval f left
+    let y ← eval f right >>= scalar
+    match x with
+    | .numericVector xs => return .boolVector (xs.map (fun v => decide (v < y)))
+    | _ => return .boolean (decide ((← scalar x) < y))
+  | .columnPrefix matrix stop column => do
+    let .numericMatrix cols ← eval f matrix | none
+    let .integer j ← eval f column | none
+    let xs ← cols[← listIndex cols.length j]?
+    let .integer i ← eval f stop | none
+    return .numericVector (xs.take (if i < 0 then (xs.length + i).toNat else i.toNat))
   | .sliceTo values stop => do
     let .list xs ← eval f values | none
     let .integer i ← eval f stop | none
@@ -78,6 +92,13 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .table rows ← eval f table | none
     return .table (← rows.mapM fun (k, v) => do
       return (k, ← eval ((f.bind key (.string k)).bind value v) body))
+  | .enumeratedTable index key values body => do
+    let .list xs ← eval f values | none
+    let rows ← xs.zipIdx.mapM fun (v, i) => do
+      let .string k := v | none
+      return (k, ← eval ((f.bind index (.integer i)).bind key v) body)
+    guard ((rows.map Prod.fst).Nodup)
+    return .table rows
   | .enumeratedReturn index value values start test body fallback => do
     let .list xs ← eval f values | none
     let .integer i ← eval f start | none
@@ -174,19 +195,32 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     | some (.callable label) => f.globals.functionCall label vs
     | none => f.globals.functionCall name vs
     | _ => none
+  | .invokeKeywords name args keywords => do
+    let .list vs ← eval f args | none
+    let .list kws ← eval f keywords | none
+    f.globals.keywordCall name vs kws
   | .methodArg owner name arg => do
     let obj ← eval f owner
     let .object tag _ := obj | none
     f.globals.functionCall (tag ++ "." ++ name) [obj, ← eval f arg]
   | .method owner name => do
     let obj ← eval f owner
-    let .object tag _ := obj | none
-    f.globals.functionCall (tag ++ "." ++ name) [obj]
+    match obj with
+    | .object tag _ => f.globals.functionCall (tag ++ "." ++ name) [obj]
+    | .boolVector xs =>
+      match name with
+      | "any" => return .boolean (xs.any id)
+      | "argmax" => do
+        guard (!xs.isEmpty)
+        return .integer (if xs.any id then xs.findIdx id else 0)
+      | _ => none
+    | _ => none
   | .equals a b => do
     let x ← eval f a
     let y ← eval f b
     match x, y with
     | .string s, .string t => return .boolean (decide (s = t))
+    | .boolean s, .boolean t => return .boolean (s == t)
     | _, _ => return .boolean ((← scalar x) == (← scalar y))
   | .formatValue a => do
     match ← eval f a with
@@ -228,9 +262,15 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     | _, _ => none
   | .roundInt a => eval f a >>= integerConversion roundEven
   | .truncateInt a => eval f a >>= integerConversion truncateInt
+  | .isNone a => do
+    return .boolean (match ← eval f a with | .noneValue => true | _ => false)
   | .isStr a => do
     let v ← eval f a
     return .boolean (match v with | .string _ => true | _ => false)
+  | .withoutKey collection key => do
+    let .mapping members ← eval f collection | none
+    let .string omitted ← eval f key | none
+    return .mapping (fun k => if k = omitted then none else members k)
   | .inStringSet key members => do
     let name ← eval f key >>= textOf f
     return .boolean (members.contains name)

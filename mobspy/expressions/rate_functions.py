@@ -47,7 +47,7 @@ _RateFunction = (
 
 
 def extract_reaction_rate(  # noqa: PLR0913  # complex function signature
-    combination_of_reactant_species: list[dict[str, Any]],
+    selected_reactants: tuple[list[Any], ...],
     reactant_string_list: list[str],
     reaction_rate_function: _RateFunction,
     function_rate_arguments: list[str] | None,
@@ -64,8 +64,8 @@ def extract_reaction_rate(  # noqa: PLR0913  # complex function signature
     Args:
         function_rate_arguments: List of strings of the function rate argument ex:['r1',
             'r2', ....].
-        combination_of_reactant_species: Meta-species currently being used in this
-            reaction.
+        selected_reactants: Ordered concrete occurrences, each with its species
+            object followed by its selected characteristics.
         reactant_string_list: List of species strings in order they appear in the
             reaction.
         reaction_rate_function: Rate stored in the reaction object.
@@ -105,7 +105,7 @@ def extract_reaction_rate(  # noqa: PLR0913  # complex function signature
 
     elif function_rate_arguments is not None:
         return _process_callable_rate(
-            combination_of_reactant_species,
+            selected_reactants,
             reactant_string_list,
             reaction_rate_function,
             function_rate_arguments,
@@ -162,7 +162,7 @@ def _builder_kinetics(
 
 
 def _process_callable_rate(  # noqa: PLR0913  # complex function signature
-    combination_of_reactant_species: list[dict[str, Any]],
+    selected_reactants: tuple[list[Any], ...],
     reactant_string_list: list[str],
     reaction_rate_function: _RateFunction,
     function_rate_arguments: list[str],
@@ -178,7 +178,7 @@ def _process_callable_rate(  # noqa: PLR0913  # complex function signature
     # lambda body get wrapped as MobsPyExpressions. A zero-arg lambda yields an
     # empty argument list and is simply called with no arguments.
     arguments = prepare_arguments_for_callable(
-        combination_of_reactant_species,
+        selected_reactants,
         reactant_string_list,
         function_rate_arguments,
         dimension,
@@ -354,61 +354,25 @@ def deterministic_string(reactant_name: str, number: int) -> str:
 
 
 def prepare_arguments_for_callable(
-    combination_of_reactant_species: list[dict[str, Any]],
+    selected_reactants: tuple[list[Any], ...],
     reactant_string_list: list[str],
     rate_function_arguments: list[str],
     dimension: int | None,
     model_context: ModelUnitContext | None = None,
 ) -> dict[str, mbe_MobsPyExpression | mbe_Specific_Species_Operator]:
-    """Prepare arguments for the rate function.
-
-    Creates objects of the Specific_Species_Operator class
-    for a given reaction.
-
-    Args:
-        combination_of_reactant_species: Meta-species involved
-            in the reaction.
-        reactant_string_list: Species strings involved in the
-            reaction.
-        rate_function_arguments: Arguments received by the rate
-            function.
-
-    Returns:
-        Dictionary with arguments for a rate function.
-    """
-    argument_dict: dict[
-        str,
-        mbe_MobsPyExpression | mbe_Specific_Species_Operator,
-    ] = {}
-
-    if rate_function_arguments is not None:
-        i = 0
-        for i, (species, reactant_string) in enumerate(
-            zip(
-                combination_of_reactant_species,
-                reactant_string_list,
-                strict=False,
-            )
-        ):
-            try:
-                species = species["object"]  # noqa: PLW2901  # intentional
-                argument_dict[rate_function_arguments[i]] = mbe_MobsPyExpression(
-                    reactant_string,
-                    species,
-                    dimension=dimension,
-                    model_context=model_context,
-                    count_in_model=True,
-                    concentration_in_model=False,
-                    count_in_expression=False,
-                    concentration_in_expression=False,
-                )
-            except IndexError:
-                continue
-
-        fill_start = len(argument_dict)
-        for idx in range(fill_start, len(rate_function_arguments)):
-            argument_dict[rate_function_arguments[idx]] = mbe_Specific_Species_Operator(
-                NULL_SPECIES, mc_Zero
-            )
-
-    return argument_dict
+    """Bind each declared parameter to its occurrence; surplus parameters see Zero."""
+    return {
+        name: mbe_MobsPyExpression(
+            reactant_string_list[index],
+            selected_reactants[index][0],
+            dimension=dimension,
+            model_context=model_context,
+            count_in_model=True,
+            concentration_in_model=False,
+            count_in_expression=False,
+            concentration_in_expression=False,
+        )
+        if index < len(selected_reactants)
+        else mbe_Specific_Species_Operator(NULL_SPECIES, mc_Zero)
+        for index, name in enumerate(rate_function_arguments)
+    }

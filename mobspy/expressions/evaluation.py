@@ -46,6 +46,7 @@ from mobspy.expressions.nodes import (
     ExprNode,
     FunctionCallNode,
     SpeciesRefNode,
+    _extent_rate_text,
     _render_resolved,
     _to_expr_node,
 )
@@ -988,6 +989,12 @@ class OverrideQuantity(ExpressionDefiner, Quantity):
         self._parameter_set: set[Any] = set()
         self._has_units: bool = True
 
+    def to(
+        self, other: Any = None, *contexts: Any, **ctx_kwargs: Any
+    ) -> OverrideQuantity:
+        """Convert with Pint, then wrap the result for use in rate expressions."""
+        return type(self)(self.q_object.to(other, *contexts, **ctx_kwargs))
+
     def __deepcopy__(self, memo: dict[int, Any]) -> OverrideQuantity:
         """Support deepcopy by rebuilding from a plain Quantity copy."""
         plain_q = Quantity(self.q_object.magnitude, self.q_object.units)
@@ -1256,7 +1263,7 @@ class MobsPyExpression(Specific_Species_Operator, ExpressionDefiner):
             if not per_volume and not result.is_compatible_with(amount_rate):
                 continue
             operation = self._render_sbml_rate(use_amounts=use_amounts)
-            return (f"({operation})*c1" if per_volume else operation), not per_volume
+            return _extent_rate_text(operation, per_volume), not per_volume
         raise UnitError(
             "A kinetic law must evaluate to amount/time or concentration/time. "
             f"With amount inputs: {self._unit_count_op}. "

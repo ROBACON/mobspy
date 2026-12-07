@@ -55,7 +55,6 @@ class Internal_Parameter_Constructor(me_ExpressionDefiner, me_QuantityConverter)
         temp_set = set()
         temp_set.add(self)
         self.name = name
-        self.original_value = value
         self.parameter_stack[name] = self
 
         self._ms_active = True
@@ -91,35 +90,28 @@ class Internal_Parameter_Constructor(me_ExpressionDefiner, me_QuantityConverter)
 
     def process_value(self, value: Any) -> None:
         """Store the parameter value, converting units if present."""
-        if isinstance(value, Quantity):
-            self.unit_process(value)
-        elif isinstance(value, (list, tuple)):
-            new_list: list[Any] = []
-            first_unit: Any = None
-            for i, val in enumerate(value):
-                if isinstance(val, Quantity) and i == 0:
-                    new_value, first_unit = self.unit_process(val)
-                elif isinstance(val, Quantity) and i > 0 and first_unit is None:
-                    raise ParameterError("MobsPy parameters must all be the same unit")
-                elif isinstance(val, Quantity) and i > 0 and first_unit is not None:
-                    new_value, unit = self.unit_process(val)
-                    if unit != first_unit:
-                        raise ParameterError(
-                            "MobsPy parameters must all be the same unit"
-                        )
-                else:
-                    new_value = val
-
-                new_list.append(new_value)
-
-            self.value = new_list
+        if isinstance(value, (list, tuple)):
+            unit = value[0].units if value and isinstance(value[0], Quantity) else None
+            if any(
+                (v.units if isinstance(v, Quantity) else None) != unit for v in value
+            ):
+                raise ParameterError("MobsPy parameters must all be the same unit")
+            self.original_value = tuple(value)
+            if unit is not None:
+                self.value = [self.unit_process(v)[0] for v in value]
+                return
+            self.value = list(value)
         else:
+            self.original_value = value
+            if isinstance(value, Quantity):
+                self.unit_process(value)
+                return
             self.value = value
 
-            self._unit_count_op = 1
-            self._unit_conc_op = 1
-            self.conversion_factor = 1
-            self._has_units = False
+        self._unit_count_op = 1
+        self._unit_conc_op = 1
+        self.conversion_factor = 1
+        self._has_units = False
 
     def convert_to_original_unit(self) -> None:
         """Converts from MobsPy standard unit to the original unit."""
@@ -145,7 +137,19 @@ class Internal_Parameter_Constructor(me_ExpressionDefiner, me_QuantityConverter)
         """
         Sets value of parameter
         """
-        self.value = new_value
+
+        # Direct setters receive standard-unit magnitudes (e.g. from estimation).
+        def declared(value: Any) -> Any:
+            if self.has_units() and not isinstance(value, Quantity):
+                return value / self.conversion_factor * self.original_unit
+            return value
+
+        self.original_value = (
+            tuple(declared(v) for v in new_value)
+            if isinstance(new_value, (list, tuple))
+            else declared(new_value)
+        )
+        self.value = list(new_value) if isinstance(new_value, tuple) else new_value
         return self
 
     def has_units(self) -> bool:
@@ -158,7 +162,6 @@ class Internal_Parameter_Constructor(me_ExpressionDefiner, me_QuantityConverter)
         """Replace the parameter value and reprocess units."""
         temp_set = set()
         temp_set.add(self)
-        self.original_value = new_value
 
         self._ms_active = True
 
@@ -172,6 +175,18 @@ class Internal_Parameter_Constructor(me_ExpressionDefiner, me_QuantityConverter)
 
     def __str__(self) -> str:
         return str(self._operation)
+
+
+def initial_quantity_options(quantity: Any) -> tuple[Any, ...]:
+    """The quantities a literal model would receive at each sweep index."""
+    if isinstance(quantity, Internal_Parameter_Constructor):
+        original = quantity.original_value
+        if isinstance(original, (tuple, list)):
+            if not original:
+                raise ParameterError(f"Parameter {quantity.name!r} has an empty sweep")
+            return tuple(original)
+        return (original,)
+    return (quantity,)
 
 
 def ModelParameters(  # noqa: N802  # legacy DSL method name

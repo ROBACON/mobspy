@@ -21,4 +21,18 @@ theorem eval_flatFor [DecidableEq K] {f : Frame K} {name : String} {it body : Ex
   · rfl
   · intro x hx; simp [each x hx]
 
+theorem eval_map_comprehension [DecidableEq K] {f : Frame K} {name : String} {it body : Expr}
+    {xs : List α} {encode out : α → Value K}
+    (iter : (eval f it >>= iterValues) = some (xs.map encode))
+    (each : ∀ x ∈ xs, eval (f.bind name (encode x)) body = some (out x)) :
+    eval f (.flatFor name it (.singleton body)) = some (.list (xs.map out)) := by
+  have h := eval_flatFor (name := name) (body := .singleton body) (out := fun x => [out x]) iter (fun x hx => by
+    simp [eval, each x hx])
+  rw [h]
+  congr 2
+  clear h iter each
+  induction xs with
+  | nil => rfl
+  | cons _ rest ih => simp_all
+
 end PythonFragment

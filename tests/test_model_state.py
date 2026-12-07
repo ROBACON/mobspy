@@ -399,6 +399,7 @@ def test_second_order_unit_parameter_matches_analytic_decay():
 
 def test_replacing_an_end_condition_invalidates_compilation():
     A, sim = decay()
+    sim.output_concentration = False
     sim.duration = A < 50
     sim.run()
     first_time = sim.fres["Time"][-1]
@@ -533,3 +534,38 @@ def test_reappearing_species_uses_terminal_amount_in_source_units():
     chain = first + gap + final
     chain.run(jobs=1, plot_data=False, save_data=False, unit_y=u.nanomole)
     assert chain.fres["A"][-1] == pytest.approx(6, rel=1e-5)
+
+
+def test_specific_initial_amount_survives_wildcard_parameter_sweep():
+    from mobspy import All, ModelParameters
+
+    A = BaseSpecies(["A"])
+    background = ModelParameters([2 / u.liter, 3 / u.liter])
+    A.red(7)
+    A.blue
+    All[A](background)
+    A >> Zero @ (1 / u.second)
+    sim = Simulation(A)
+    sim.volume = 2 * u.liter
+    sim.simulation_method = "stochastic"
+
+    def amounts():
+        pairs = []
+        for xml in sim.generate_sbml():
+            document = libsbml.readSBMLFromString(xml)
+            model = document.getModel()
+            pairs.append(
+                tuple(
+                    model.getSpecies(key).getInitialAmount()
+                    for key in ["A_dot_red", "A_dot_blue"]
+                )
+            )
+        return pairs
+
+    assert amounts() == [(7, 4), (7, 6)]
+    sim.update_model([background, 5 / u.liter])
+    assert amounts() == [(7, 10)]
+    sim.update_model(["A.blue", 11])
+    assert amounts() == [(7, 11)]
+    sim.update_model([background, 6 / u.liter])
+    assert amounts() == [(7, 11)]

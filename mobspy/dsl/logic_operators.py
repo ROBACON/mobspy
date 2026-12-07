@@ -4,22 +4,31 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, TypeAlias
 
+from pint import Quantity
+
 from mobspy.compiler.species_strings import (
     construct_all_combinations as ssg_construct_all_combinations,
 )
 from mobspy.constants import DOT_SEPARATOR
 from mobspy.exceptions import EventError
 from mobspy.species_names import decode_species
+from mobspy.units.handler import convert_counts
 
 if TYPE_CHECKING:
-    from pint import Quantity
-
     from mobspy.simulation import Simulation
+    from mobspy.types import CompilationContext
 
 _SpeciesDict: TypeAlias = dict[str, Any]
 _OpElem: TypeAlias = "_SpeciesDict | int | float | str | Quantity"
 _CompNum: TypeAlias = "int | float | SpeciesComparator | Quantity"
 _ScalarNum: TypeAlias = "int | float | Quantity"
+
+
+def _threshold_concentration(
+    value: int | float, volume: int | float, per_volume: bool
+) -> int | float:
+    """Compare in native concentration units, the coordinates of SBML species."""
+    return value if per_volume or volume == 1 else value / volume
 
 
 class SpeciesComparator:
@@ -120,7 +129,7 @@ class SpeciesComparator:
                 dl: list[_OpElem] = ["+"]
             else:
                 dl = []
-            dl = [*dl, react_dict["stoichiometry"], "*"]
+            dl = [*dl, str(react_dict["stoichiometry"]), "*"]
             dl = [
                 *dl,
                 {
@@ -327,6 +336,7 @@ class MetaSpeciesLogicResolver:
     def generate_string(
         self,
         characteristics_to_object: dict[str, Any],
+        ctx: CompilationContext,
         to_sort: bool = False,
     ) -> str:
         """When a meta-species is used in a logic
@@ -339,26 +349,30 @@ class MetaSpeciesLogicResolver:
             to_sort: Sort strings or not - so the sum will always appear in the same
                 order.
         """
-        copasi_str = ""
-        for _i, e in enumerate(self.operation):
-            if isinstance(e, (int, float, str)):
-                copasi_str = copasi_str + str(e) + " "
-            else:
-                copasi_str = copasi_str + "("
-                ite = ssg_construct_all_combinations(
-                    e["object"],
-                    e["characteristics"],  # pyright: ignore[reportArgumentType]
+        tokens = []
+        for operand in self.operation:
+            if isinstance(operand, str):
+                # Operators, parentheses and dimensionless stoichiometric factors.
+                tokens.append(operand)
+            elif isinstance(operand, dict):
+                names = ssg_construct_all_combinations(
+                    operand["object"],
+                    operand["characteristics"],
                     characteristics_to_object,
                     DOT_SEPARATOR,
                 )
                 if to_sort:
-                    ite = sorted(ite)
-
-                for j, species_str in enumerate(ite):
-                    if j == 0:
-                        copasi_str = copasi_str + f"{species_str}"
-                    else:
-                        copasi_str = copasi_str + f" + {species_str}"
-                copasi_str = copasi_str + ")" + " "
-
-        return copasi_str
+                    names.sort()
+                tokens.append("(" + " + ".join(names) + ")")
+            else:
+                per_volume = (
+                    isinstance(operand, Quantity)
+                    and "[length]" in operand.dimensionality
+                )
+                value = convert_counts(
+                    operand, 1, ctx.dimension, model_context=ctx.model_context
+                )
+                tokens.append(
+                    str(_threshold_concentration(value, ctx.volume, per_volume))
+                )
+        return " ".join(tokens)

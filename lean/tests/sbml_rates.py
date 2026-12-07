@@ -105,3 +105,15 @@ def declared_symbols(model):
         assert entry.get("hasOnlySubstanceUnits") == "false"
         species.add(entry.get("id"))
     return compartment, compartment_id, species
+
+
+def rows(reaction, side):
+    refs = reaction.findall(f"{SBML}listOf{side}/{SBML}speciesReference")
+    result = []
+    for ref in refs:
+        copies = Fraction(ref.attrib["stoichiometry"])
+        assert copies.denominator == 1
+        assert copies >= 0
+        assert ref.attrib["constant"] == "true"
+        result.append((int(copies), ref.attrib["species"]))
+    return result

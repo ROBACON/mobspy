@@ -48,18 +48,18 @@ def speciesText (decimal : Rat → String) (node : V) : Option V :=
 def literalText (decimal : Rat → String) (receiver : List (Value String)) :=
   execute decimal literalFn receiver noCalls
 
-private def runTree (decimal : Rat → String) : Nat → List V → Option V
+def runTree (species : V → Option V) (decimal : Rat → String) : Nat → List V → Option V
   | 0, _ => none
   | fuel + 1, args =>
     execute decimal treeFn args fun name vs =>
       match name, vs with
-      | "_render_tree", children => runTree decimal fuel children
-      | "_builder_species", [x] => speciesText decimal x
+      | "_render_tree", children => runTree species decimal fuel children
+      | "_builder_species", [x] => species x
       | "bindParameter", [.string k] => some (.string k)
       | "LiteralNode.render", receiver => literalText decimal receiver
       | _, _ => none
 
-private def argsFor (e : Rate) : List V :=
+def argsFor (e : Rate) : List V :=
   [encode e, .callable "_builder_species", .callable "bindParameter"]
 
 def depth : Rate → Nat
@@ -70,7 +70,7 @@ def depth : Rate → Nat
 declared parameter in Python and returns its original SBML identifier. -/
 def render (decimal : Rat → String) (fuel : Nat) (e : Rate) :=
   execute decimal builderFn [encode e, .callable "bindParameter"] fun name args =>
-    if name = "_render_tree" then runTree decimal fuel args else none
+    if name = "_render_tree" then runTree (speciesText decimal) decimal fuel args else none
 
 theorem species_correct (x : String) (m : Mode) (d : Rat → String) :
     speciesText d (encode (.atom (.species x m))) =
@@ -79,8 +79,13 @@ theorem species_correct (x : String) (m : Mode) (d : Rat → String) :
     Frame.bind, encode, guard, textOf, List.mapM_cons, Mode.name, lower, Tree.text, Op.symbol,
     String.intercalate_cons_cons, String.append_assoc]
 
-private theorem tree_correct (e : Rate) (d : Rat → String) (fuel : Nat) (enough : depth e ≤ fuel) :
-    runTree d fuel (argsFor e) = some (.string (lower d e).text) := by
+/-- Execute the same Python recursion with a caller-provided species renderer.
+The callback must agree on each supported species leaf. -/
+theorem tree_correct (species : V → Option V) (resolve : Mode → Mode) (d : Rat → String)
+    (leaf : ∀ x m, species (encode (.atom (.species x m))) =
+      some (.string (lower d (.atom (.species x (resolve m)))).text))
+    (e : Rate) (fuel : Nat) (enough : depth e ≤ fuel) :
+    runTree species d fuel (argsFor e) = some (.string (lower d (resolveModes resolve e)).text) := by
   induction e generalizing fuel with
   | atom a =>
     cases fuel with
@@ -90,10 +95,10 @@ private theorem tree_correct (e : Rate) (d : Rat → String) (fuel : Nat) (enoug
       | number n => cases n <;> rfl
       | parameter k => rfl
       | species x m =>
-        have result := species_correct x m d
+        have result := leaf x m
         simp only [encode] at result
         simp [argsFor, runTree, execute, call, treeFn, exec, eval, initial, Frame.bind,
-          guard, encode, result]
+          guard, encode, result, resolveModes]
   | binary op l r ihl ihr =>
     cases fuel with
     | zero => simp [depth] at enough
@@ -102,14 +107,15 @@ private theorem tree_correct (e : Rate) (d : Rat → String) (fuel : Nat) (enoug
       have hr := ihr f (by simp [depth] at enough; omega)
       unfold argsFor at hl hr
       simp [argsFor, runTree, execute, call, treeFn, exec, eval, initial, Frame.bind,
-        encode, guard, textOf, List.mapM_cons, hl, hr, lower, Tree.text,
+        encode, guard, textOf, List.mapM_cons, hl, hr, resolveModes, lower, Tree.text,
         String.intercalate_cons_cons, String.append_assoc]
 
 /-- Every sufficient recursion bound returns the concrete fully parenthesized
 SBML formula for the input tree. -/
 theorem renders_lowering (e : Rate) (d : Rat → String) (fuel : Nat) (enough : depth e ≤ fuel) :
     render d fuel e = some (.string (lower d e).text) := by
-  have h := tree_correct e d fuel enough
+  have h := tree_correct (speciesText d) id d (fun x m => species_correct x m d) e fuel enough
+  rw [resolveModes_id] at h
   unfold argsFor at h
   simp [render, execute, builderFn, call, exec, eval, initial, Frame.bind, guard, h]
 

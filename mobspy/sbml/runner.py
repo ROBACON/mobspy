@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from copy import deepcopy
 from threading import RLock
 from typing import TYPE_CHECKING, Any
@@ -16,6 +16,7 @@ from mobspy.constants import END_FLAG_SPECIES_NAME
 from mobspy.exceptions import SimulationError
 from mobspy.lazy_import import LazyImporter as ipm_LazyImporter
 from mobspy.mobspy_logging import get_logger
+from mobspy.sbml.trajectory import trajectory_windows
 from mobspy.species_names import display_species
 from mobspy.types import (
     ConcreteSpeciesId,
@@ -24,10 +25,16 @@ from mobspy.types import (
     SBMLModelData,
     is_discrete_method,
 )
-from mobspy.units.transfer import amount_factor, normalize_time_series
+from mobspy.units.transfer import (
+    amount_factor,
+    normalize_time_series,
+    particles_per_amount,
+)
 
 if TYPE_CHECKING:
+    import numpy as np
     import pandas as pd
+    from numpy.typing import NDArray
 
     from mobspy.types import CompiledModelDict
 
@@ -93,51 +100,26 @@ def job_execution(
                 output_volume = float(
                     (volume * source.volume_unit).to(target.volume_unit).magnitude
                 )
-            end_condition_not_satisfied = True
-            if sim_par.conditional_duration is not None:
-                duration = sim_par.conditional_duration
-            else:
-                duration = sim_par.duration
+            with copasi_model(sbml_str) as backend:
+                reported = _run_stage(backend, sim_par, i, model, volume)
 
-            while end_condition_not_satisfied:
-                with copasi_model(sbml_str) as basico_model:
-                    data = __run_time_course(basico_model, duration, sim_par, i)
-
-                reported = reformat_time_series(data)
-                if sim_par.conditional_duration is None:
-                    end_condition_not_satisfied = False
-                else:
-                    if not reported["Time"]:
-                        raise SimulationError("Conditional stage returned no samples")
-                    finished = _through_first_event(reported, END_FLAG_SPECIES_NAME)
-                    if finished is not None:
-                        reported = finished
-                        end_condition_not_satisfied = False
-
-                submitted = {
-                    display_keys[key]: amount
-                    for key, amount in model.species_for_sbml.items()
-                }
-                reformatted_data = __remap_species(
-                    reported,
-                    model.mappings,
-                    {key: amount / volume for key, amount in submitted.items()},
-                )
-                if end_condition_not_satisfied or j + 1 < len(models):
-                    _remember_stage(history, submitted, reported, volume, j)
-                if end_condition_not_satisfied:
-                    _restore_stage(history, model, display_keys, j, stages)
-                    sbml_str = _build_stage_sbml(model)
-                    duration *= 2
-
-                normalized = normalize_time_series(reformatted_data, source, target)
-                volume_ratio = _carry_volume_ratio(sample_volumes, output_volume)
-                added_data = __add_simulations_data(
-                    added_data, normalized, volume_ratio
-                )
-                sample_volumes = _merge_sample_volumes(
-                    sample_volumes, added_data["Time"], output_volume
-                )
+            submitted = {
+                display_keys[key]: amount
+                for key, amount in model.species_for_sbml.items()
+            }
+            reformatted_data = __remap_species(
+                reported,
+                model.mappings,
+                {key: amount / volume for key, amount in submitted.items()},
+            )
+            if j + 1 < len(models):
+                _remember_stage(history, submitted, reported, volume, j)
+            normalized = normalize_time_series(reformatted_data, source, target)
+            volume_ratio = _carry_volume_ratio(sample_volumes, output_volume)
+            added_data = __add_simulations_data(added_data, normalized, volume_ratio)
+            sample_volumes = _merge_sample_volumes(
+                sample_volumes, added_data["Time"], output_volume
+            )
 
         return SampledTimeSeries(added_data, sample_volumes)
 
@@ -159,36 +141,28 @@ def job_execution(
     return parallel_data
 
 
-def __run_time_course(
-    basico_model: Any,
-    duration: float,
-    params: RunSettings,
+def _run_stage(
+    backend: Any,
+    settings: RunSettings,
     index: int,
-) -> pd.DataFrame:
-    method = params.simulation_method.lower()
-    if (
-        params.with_events or params.conditional_duration is not None
-    ) and method == "stochastic":
-        method = "directmethod"
-
-    kargs: dict[str, Any] = {
-        "model": basico_model,
-        "method": method,
-        "start_time": params.start_time,
-        "r_tol": params.r_tol,
-        "a_tol": params.a_tol,
-        "output_event": params.output_event,
-    }
-
-    if params.seeds is not None:
-        kargs["use_seed"] = True
-        kargs["seed"] = params.seeds[index]
-
-    if params.step_size is not None:
-        kargs["automatic"] = False
-        kargs["step_number"] = int(duration / params.step_size)
-
-    return basico.run_time_course(duration, **kargs)
+    model: CompiledModelDict,
+    volume: float,
+) -> dict[str, list[float]]:
+    """Read a single trajectory through the first reported stop flag."""
+    stage: dict[str, list[float]] = {}
+    with contextlib.closing(trajectory_windows(backend, settings, index)) as windows:
+        for data in windows:
+            reported, needs_more = _stage_samples(data, settings, model, volume)
+            if not stage:
+                stage = reported
+            else:
+                for key, values in reported.items():
+                    stage[key].extend(values)
+            if not needs_more:
+                return stage
+    raise SimulationError(
+        "The time course ended before the stop condition was reported"
+    )
 
 
 def reformat_time_series(
@@ -201,6 +175,63 @@ def reformat_time_series(
         data_dict[ConcreteSpeciesId.from_sbml_id(key).to_display()] = list(data[key])
 
     return data_dict
+
+
+def _stage_samples(
+    data: pd.DataFrame, settings: RunSettings, model: CompiledModelDict, volume: float
+) -> tuple[dict[str, list[float]], bool]:
+    """Return the retained samples and whether the conditional stage must continue."""
+    reported = reformat_time_series(data)
+    needs_more = False
+    if settings.conditional_duration is not None:
+        if not reported["Time"]:
+            raise SimulationError("Conditional stage returned no samples")
+        prefix = _through_first_event(reported, END_FLAG_SPECIES_NAME)
+        needs_more = prefix is None
+        if prefix is not None:
+            reported = prefix
+
+    if is_discrete_method(settings.simulation_method.lower()):
+        _check_particle_samples(data, len(reported["Time"]), model, volume)
+    return reported, needs_more
+
+
+def _first_negative_sample(
+    values: NDArray[np.float64], sample_count: int, columns: Iterable[int]
+) -> tuple[int, int | None]:
+    """Find the earliest negative in the selected columns of the retained prefix."""
+    first = sample_count
+    first_column = None
+    for column in columns:
+        negative = values[:first, column] < 0
+        if negative.any():
+            first = int(negative.argmax())
+            first_column = column
+
+    return first, first_column
+
+
+def _check_particle_samples(
+    data: pd.DataFrame, sample_count: int, model: CompiledModelDict, volume: float
+) -> None:
+    """Check concrete species concentrations through the retained stopping sample."""
+    values = data.to_numpy(copy=False)
+    columns = (
+        column
+        for column, name in enumerate(data.columns)
+        if name != END_FLAG_SPECIES_NAME and name in model.species_for_sbml
+    )
+    first, first_column = _first_negative_sample(values, sample_count, columns)
+    if first_column is not None:
+        name = display_species(str(data.columns[first_column]))
+        context = model.model_context
+        count = values[first, first_column] * volume * particles_per_amount(context)
+        time_unit = context.time_unit_str if context else "second"
+        raise SimulationError(
+            f"COPASI reported a negative particle count for {name!r} "
+            f"({count:g} particles at solver time {data.index[first]:g} {time_unit}). "
+            "Check rates and events that consume this species."
+        )
 
 
 def _through_first_event(

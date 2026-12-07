@@ -16,6 +16,7 @@ __all__ = [
     "LiteralNode",
     "ParamRefNode",
     "SpeciesRefNode",
+    "_extent_rate_text",
     "_render_resolved",
     "_to_expr_node",
 ]
@@ -192,6 +193,18 @@ def _sbml_species_text(name: str, as_amount: bool) -> str:
     return f"({name}*c1)" if as_amount else name
 
 
+def _kinetic_species_text(node: SpeciesRefNode, use_amounts: bool) -> str:
+    """Resolve a registered species when SBML symbols denote concentrations."""
+    if node.mode in {"count", "concentration"}:
+        use_amounts = node.mode == "count"
+    return _sbml_species_text(node.species_string, use_amounts)
+
+
+def _extent_rate_text(operation: str, per_volume: bool) -> str:
+    """An SBML kinetic law returns native substance per model time."""
+    return f"({operation})*c1" if per_volume else operation
+
+
 def _builder_species(node: SpeciesRefNode) -> str:
     if node.mode == "assignment":
         return node.render()
@@ -227,11 +240,13 @@ def _render_resolved(
     def _resolve_species(n: SpeciesRefNode) -> str:
         if n.species_string not in var_names or n.mode == "assignment":
             return n.render()
+        if concentration_in_model and not count_in_model:
+            return _kinetic_species_text(
+                n, count_in_expression and not concentration_in_expression
+            )
         name = n.species_string
         if n.mode == "count":
-            return _sbml_species_text(
-                name, concentration_in_model and not count_in_model
-            )
+            return name
         if n.mode == "concentration":
             return f"({name}/c1)" if count_in_model else name
         if count_in_model and concentration_in_expression and not count_in_expression:

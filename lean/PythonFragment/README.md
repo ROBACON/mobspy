@@ -10,9 +10,12 @@ This library describes how a small subset of Python executes. A function accepts
 | [Numeric](Numeric.lean) | Nearest-even rounding and truncation toward zero on the exact value of a finite float. |
 | [Semantics](Semantics.lean) | How expressions evaluate, statements update a frame, and a function returns its result. |
 | [SharedSet](SharedSet.lean) | Evaluation of ordered calls with a single shared set of object identities. A local function captures its enclosing bindings, and `set.add` updates the caller’s set. |
+| [Generator](Generator.lean) | Ordered callback calls and yield points in a generator with nested loops. The proof can inspect every finite prefix of a reporting schedule. |
 | [ForLoop](ForLoop.lean) | A proof rule for a loop over a finite list. Prove an invariant for the empty prefix and show that executing one iteration preserves it. |
-| [Comprehension](Comprehension.lean) | Evaluation of nested comprehensions over finite lists, dictionary keys and integer ranges. Each generator binds its target locally. |
+| [Comprehension](Comprehension.lean) | Evaluation of nested comprehensions over finite lists, dictionary keys and integer ranges. Each generator binds its target locally and evaluates its filters in order. A false filter skips that iteration. The expression fragment also supports identity comparison with `None`. |
 | [Extract](Extract.lean) and [extract.py](extract.py) | The Lean term `pythonFromFile%` reads a named function using CPython’s AST parser. The term `pythonDataclassFields%` reads the fields of a supported dataclass. The extractor maps supported AST nodes to the shared syntax and rejects unsupported nodes. |
+
+The event-target proof iterates a two-element tuple in order and compares boolean values. For a finite set of string labels, `set(labels) - {key}` preserves membership at every other label and removes `key`. [Event target selection](../MobsPySource/EventTargets.lean)
 
 ## Proving another function
 
@@ -24,6 +27,8 @@ Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and
 
 [ParameterRegistration](../MobsPySource/ParameterRegistration.lean) uses `pythonClosureFromFile%` to extract a function with one local callback and its enclosing return expression. The interpreter supports a read-only registry and a set whose elements have stable hashing and equality. A natural number represents each distinct set element. Each recursive call receives the set left by the preceding call.
 
+[CallableBinding](../MobsPySource/CallableBinding.lean) builds an ordered dictionary from `enumerate(names)` with distinct built-in string keys. The interpreter evaluates the body at each zero-based index and records calls to imported constructors with their positional and named arguments, including boolean literals. Functions with literal `None` defaults can be extracted for calls that supply every argument.
+
 [StageMerge](../MobsPySource/StageMerge.lean) uses read-only column dictionaries, list indexing and slicing, list truth tests, and a dictionary comprehension over the keys of a union. The comprehension visits keys in insertion order, starting with the left dictionary. It evaluates one value per key. A finite float literal is decoded from its exact integer ratio.
 
 [SampleVolumes](../MobsPySource/SampleVolumes.lean) uses a list comprehension over two lists with `zip(..., strict=True)`. The interpreter binds both elements for each pair and rejects inputs with unequal lengths. The comprehension body here is pure.
@@ -31,6 +36,8 @@ Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and
 [StageSeed](../MobsPySource/StageSeed.lean) checks a string against a set literal of strings. For built-in strings this membership test depends only on equality with a literal member.
 
 [ConditionalStop](../MobsPySource/ConditionalStop.lean) uses an early return from an enumerated list, a finite numeric comparison, and a dictionary comprehension that slices each column. The loop evaluates the return expression only for the first matching row. If it exhausts the list, evaluation continues with the last loop bindings.
+
+[NegativeSamples](../MobsPySource/NegativeSamples.lean) reads a column prefix from a numeric matrix and compares each element with a scalar. On a boolean vector, `any()` tests for a true element and `argmax()` returns the first true index, or zero for a nonempty all-false vector. Empty vectors have no maximum. Entries represent finite floats exactly for comparison with zero.
 
 [SpeciesHistory](../MobsPySource/SpeciesHistory.lean) iterates over a read-only dictionary with `items()` and writes pairs to a separate mutable dictionary supplied by the caller. All references to the writable dictionary share its lookup state across calls.
 

@@ -9,19 +9,16 @@ from mobspy.types import RawTimeSeries
 from mobspy.units.model_context import ModelUnitContext
 
 
+def particles_per_amount(context: ModelUnitContext | None) -> float:
+    """Number of particles in one native substance unit (one in an item model)."""
+    if context is None or context.substance_unit is None:
+        return 1.0
+    return float((1 * context.substance_unit).to("mole").magnitude) * float(N_A)
+
+
 def amount_factor(source: ModelUnitContext, target: ModelUnitContext) -> float:
     """Number of target substance units per source substance unit."""
-    source_items = (
-        float((1 * source.substance_unit).to("mole").magnitude) * N_A
-        if source.substance_unit is not None
-        else 1.0
-    )
-    target_items = (
-        float((1 * target.substance_unit).to("mole").magnitude) * N_A
-        if target.substance_unit is not None
-        else 1.0
-    )
-    return source_items / target_items
+    return particles_per_amount(source) / particles_per_amount(target)
 
 
 def normalize_time_series(

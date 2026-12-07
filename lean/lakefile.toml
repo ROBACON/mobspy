@@ -1,5 +1,5 @@
 name = "mobspyProofs"
-defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction", "checkFiring", "checkBinaryFamily", "MobsPySource"]
+defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction", "checkFiring", "checkBinaryFamily", "checkTransitionRates", "checkFamilyNetwork", "checkCondition", "checkEventTargets", "MobsPySource"]
 testDriver = "MobsPyTests"
 
 [[lean_lib]]
@@ -7,6 +7,10 @@ name = "MobsPy"
 
 [[lean_lib]]
 name = "MobsPyTests"
+
+[[lean_exe]]
+name = "checkFamilyNetwork"
+root = "CheckFamilyNetwork"
 
 [[lean_exe]]
 name = "checkExpansion"
@@ -19,6 +23,18 @@ root = "CheckMassAction"
 [[lean_exe]]
 name = "checkFiring"
 root = "CheckFiring"
+
+[[lean_exe]]
+name = "checkEventTargets"
+root = "CheckEventTargets"
+
+[[lean_exe]]
+name = "checkCondition"
+root = "CheckCondition"
+
+[[lean_exe]]
+name = "checkTransitionRates"
+root = "CheckTransitionRates"
 
 [[lean_exe]]
 name = "checkBinaryFamily"
@@ -35,6 +51,11 @@ path = "../mobspy/dsl/species_utils.py"
 text = true
 
 [[input_file]]
+name = "trajectory"
+path = "../mobspy/sbml/trajectory.py"
+text = true
+
+[[input_file]]
 name = "sbmlRunner"
 path = "../mobspy/sbml/runner.py"
 text = true
@@ -42,6 +63,16 @@ text = true
 [[input_file]]
 name = "expansion"
 path = "../mobspy/compiler/expansion.py"
+text = true
+
+[[input_file]]
+name = "compiler"
+path = "../mobspy/compiler/compiler.py"
+text = true
+
+[[input_file]]
+name = "speciesStrings"
+path = "../mobspy/compiler/species_strings.py"
 text = true
 
 [[input_file]]
@@ -55,6 +86,11 @@ path = "../mobspy/expressions/rate_functions.py"
 text = true
 
 [[input_file]]
+name = "unitParameters"
+path = "../mobspy/units/parameters.py"
+text = true
+
+[[input_file]]
 name = "unitScaling"
 path = "../mobspy/units/scaling.py"
 text = true
@@ -62,6 +98,16 @@ text = true
 [[input_file]]
 name = "resultConversion"
 path = "../mobspy/results/process_data.py"
+text = true
+
+[[input_file]]
+name = "logicOperators"
+path = "../mobspy/dsl/logic_operators.py"
+text = true
+
+[[input_file]]
+name = "eventFunctions"
+path = "../mobspy/dsl/event_functions.py"
 text = true
 
 [[input_file]]
@@ -80,4 +126,4 @@ needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
-needs = ["orderOperators", "speciesUtils", "sbmlRunner", "expansion", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion"]
+needs = ["orderOperators", "speciesUtils", "sbmlRunner", "trajectory", "expansion", "speciesStrings", "compiler", "unitParameters", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion", "eventFunctions", "logicOperators"]
