@@ -29,6 +29,7 @@ DOCTEST_MODULES = [
 @pytest.mark.parametrize("module", DOCTEST_MODULES)
 def test_module_doctests(module: str, tmp_path: Path) -> None:
     """Run doctests for a single module in a clean subprocess."""
+    package = Path(mobspy.__file__).parent
     result = subprocess.run(
         [
             sys.executable,
@@ -36,7 +37,8 @@ def test_module_doctests(module: str, tmp_path: Path) -> None:
             "-m",
             "pytest",
             "--doctest-modules",
-            str(Path(mobspy.__file__).parent / module.removeprefix("mobspy/")),
+            f"--rootdir={package}",
+            str(package / module.removeprefix("mobspy/")),
             "--import-mode=importlib",
             "--no-header",
             "-q",

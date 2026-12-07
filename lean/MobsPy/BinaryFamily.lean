@@ -190,13 +190,13 @@ theorem firing {names cs unit k scale} (ok : check names unit k scale cs = true)
   have right : c.pair.2 ∈ names := eq ▸ hb
   have validLaw := List.all_eq_true.mp laws c member
   have bal := ((Stoichiometry.accepted_fire_iff (Bool.and_eq_true_iff.mp validLaw).1 n after).mp fired).2
-  have sum (xs : List String) (nd : xs.Nodup) :
+  have sum (xs : List String) (distinctKeys : xs.Nodup) :
       (xs.map after).sum + (if c.pair.1 ∈ xs then 1 else 0) +
         (if c.pair.2 ∈ xs then 1 else 0) = (xs.map n).sum := by
     induction xs with
     | nil => simp
     | cons s xs ih =>
-      obtain ⟨fresh, tail⟩ := List.nodup_cons.mp nd
+      obtain ⟨fresh, tail⟩ := List.nodup_cons.mp distinctKeys
       have h := ih tail
       have step := bal s
       simp only [Stoichiometry.change, sink, Stoichiometry.copies] at step

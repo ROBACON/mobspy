@@ -52,10 +52,10 @@ theorem reported_rows (ratio : Rat) (a b : Table) (ha : aligned a) (hb : aligned
       (∀ (j : Nat) (c : Rat), (after ratio a b k)[skip (times a) (times b) + j]? = some c →
         ys[(times a).length + j]? = some (c * v)) := by
   obtain ⟨ts, ht, tlen, _, _⟩ := StageMerge.rows_correct ratio a b ha hb timeEntry "Time" clockPresent
-  obtain ⟨cs, hc, clen, prev, next⟩ := StageMerge.rows_correct ratio a b ha hb timeEntry k present
+  obtain ⟨cs, hc, columnLength, prev, next⟩ := StageMerge.rows_correct ratio a b ha hb timeEntry k present
   let kept := (times b).length - skip (times a) (times b)
   let vs := old ++ List.replicate kept v
-  have vlen : cs.length = vs.length := by simp [vs, kept, oldSize, clen]
+  have vlen : cs.length = vs.length := by simp [vs, kept, oldSize, columnLength]
   refine ⟨List.zipWith (· * ·) cs vs, ?_, ?_, ?_⟩
   · simp only [reported, ht, hc, Option.bind_eq_bind, Option.bind_some, ite_eq_right species]
     change (appendVolumes old (numbers ts) v >>= fun volumes => amounts (numbers cs) volumes) = _
