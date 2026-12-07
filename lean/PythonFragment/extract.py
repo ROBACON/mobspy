@@ -13,6 +13,57 @@ def unsupported(node):
     )
 
 
+def comprehension(element, generators):
+    if not all(
+        isinstance(g.target, ast.Name) and not g.ifs and not g.is_async
+        for g in generators
+    ):
+        raise unsupported(generators[0])
+    # Python evaluates the outer iterable in the enclosing frame. Subsequent
+    # iterables can only read comprehension targets that have already been bound.
+    targets = {g.target.id for g in generators}
+    bound = set()
+    for index, generator in enumerate(generators):
+        reads = {n.id for n in ast.walk(generator.iter) if isinstance(n, ast.Name)}
+        if index and reads & (targets - bound):
+            raise unsupported(generator.iter)
+        bound.add(generator.target.id)
+    body = {"singleton": {"value": expr(element)}}
+    for generator in reversed(generators):
+        body = {
+            "flatFor": {
+                "name": generator.target.id,
+                "iter": expr(generator.iter),
+                "body": body,
+            }
+        }
+    return body
+
+
+def sequence_expr(node):  # noqa: PLR0911  # Each sequence operation has its own syntax.
+    match node:
+        case ast.List(elts=[value]):
+            return {"singleton": {"value": expr(value)}}
+        case ast.BinOp(left=a, op=ast.Add(), right=b):
+            return {"concatLists": {"left": expr(a), "right": expr(b)}}
+        case ast.BinOp(left=a, op=ast.Mult(), right=b):
+            return {"repeatList": {"values": expr(a), "times": expr(b)}}
+        case ast.Call(func=ast.Name(id="len"), args=[x], keywords=[]):
+            return {"length": {"value": expr(x)}}
+        case ast.Call(func=ast.Name(id="range"), args=[x], keywords=[]):
+            return {"rangeTo": {"stop": expr(x)}}
+        case ast.Call(
+            func=ast.Attribute(value=ast.Constant(value=str(sep)), attr="join"),
+            args=[x],
+            keywords=[],
+        ):
+            return {"joinStrings": {"separator": sep, "values": expr(x)}}
+        case ast.ListComp(elt=x, generators=generators):
+            return comprehension(x, generators)
+        case _:
+            raise unsupported(node)
+
+
 def expr(node):  # noqa: PLR0911  # Each supported expression maps to one constructor.
     match node:
         case ast.Name(id=name):
@@ -23,6 +74,8 @@ def expr(node):  # noqa: PLR0911  # Each supported expression maps to one constr
             return {"roundInt": {"arg": expr(x)}}
         case ast.Call(func=ast.Name(id="int"), args=[x], keywords=[]):
             return {"truncateInt": {"arg": expr(x)}}
+        case ast.Constant(value=str(text)):
+            return {"stringLit": {"text": text}}
         case ast.Tuple(elts=[a, b]):
             return {"pair": {"left": expr(a), "right": expr(b)}}
         case ast.Call(
@@ -38,7 +91,7 @@ def expr(node):  # noqa: PLR0911  # Each supported expression maps to one constr
         case ast.IfExp(test=t, body=a, orelse=b):
             return {"ite": {"test": expr(t), "yes": expr(a), "no": expr(b)}}
         case _:
-            raise unsupported(node)
+            return sequence_expr(node)
 
 
 def block(nodes):
@@ -187,7 +240,7 @@ def extract(module, name):
         for n in ast.walk(fn)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
     }
-    if (bindings | set(params)) & {"str", "isinstance", "round", "int"}:
+    if (bindings | set(params)) & {"str", "isinstance", "round", "int", "range", "len"}:
         raise ValueError("the modeled built-ins must not be shadowed in the function")
     imported = imports(module)
     for node in ast.walk(fn):

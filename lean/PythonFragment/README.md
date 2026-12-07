@@ -10,6 +10,7 @@ This library describes how a small subset of Python executes. A function accepts
 | [Numeric](Numeric.lean) | Nearest-even rounding and truncation toward zero on the exact value of a finite float. |
 | [Semantics](Semantics.lean) | How expressions evaluate, statements update a frame, and a function returns its result. |
 | [ForLoop](ForLoop.lean) | A proof rule for a loop over a finite list. Prove an invariant for the empty prefix and show that executing one iteration preserves it. |
+| [Comprehension](Comprehension.lean) | Evaluation of nested comprehensions over finite lists, dictionary keys and integer ranges. Each generator binds its target locally. |
 | [Extract](Extract.lean) and [extract.py](extract.py) | The Lean term `pythonFromFile%` reads a named function using CPython’s AST parser. The term `pythonDataclassFields%` reads the fields of a supported dataclass. The extractor maps supported AST nodes to the shared syntax and rejects unsupported nodes. |
 
 ## Proving another function

@@ -28,7 +28,7 @@ structure Reactant where
   deriving Repr
 
 /-- Collect the numerical coefficient and the variable factors of a product. -/
-private def factors : Expr → Rat × List Variable
+def factors : Expr → Rat × List Variable
   | .literal k => (k, [])
   | .var x => (1, [x])
   | .mul l r =>

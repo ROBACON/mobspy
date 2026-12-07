@@ -273,22 +273,22 @@ def basic_kinetics_string(
     Returns:
         Mass action kinetics expression for the reaction.
     """
-    if not reactants and is_count:
-        return str(reaction_rate)
+    coefficient = str(reaction_rate)
+    if not isinstance(reaction_rate, (int, float)) and not coefficient.isidentifier():
+        # A supplied sum or quotient is one factor of the kinetic law.
+        try:
+            float(coefficient)
+        except ValueError:
+            coefficient = f"({coefficient})"
+    return _mass_action_product(reactants, coefficient, is_count)
 
+
+def _mass_action_product(reactants: list[str], coefficient: str, is_count: bool) -> str:
+    """Render a product with one species factor per copy, in first-occurrence order."""
     counts = mcu_count_string_dictionary(reactants)
-
-    kinetics_string = ""
-    for name, number in counts.items():
-        kinetics_string += deterministic_string(name, int(number))
-        kinetics_string += " * "
-
-    kinetics_string += str(reaction_rate)
-    # Each count-valued reactant contributes n = concentration * volume.
+    factors = [name for name in counts for _ in range(int(counts[name]))]
     volume_factors = len(reactants) if is_count else 1
-    kinetics_string += " * c1" * volume_factors
-
-    return kinetics_string
+    return " * ".join(factors + [coefficient] + ["c1"] * volume_factors)
 
 
 def stochastic_string(reactant_name: str, number: int) -> str:

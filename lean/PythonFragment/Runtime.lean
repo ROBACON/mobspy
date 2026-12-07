@@ -7,7 +7,7 @@ iteration. Local record references share the record allocated by the function. -
 
 namespace PythonFragment
 
-/-- String contents are abstract: this fragment only tests their type and equality. -/
+/-- Keys can be abstract. String literals and joining require a concrete text encoding. -/
 inductive Value (K : Type) where
   | integer (i : Int)
   /-- The exact numerical value of a finite Python float. -/
@@ -15,6 +15,7 @@ inductive Value (K : Type) where
   | string (s : K)
   | pair (a b : Value K)
   | list (xs : List (Value K))
+  | range (stop : Nat)
   | boolean (b : Bool)
   | dictionary (d : Dictionary K)
   | recordRef
@@ -22,6 +23,9 @@ inductive Value (K : Type) where
 
 /-- Implementations of imported pure dictionary functions and plain record constructors. -/
 structure Globals (K : Type) where
+  /-- Concrete text operations are available when the proof supplies an encoding for keys. -/
+  fromText : String → Option K := fun _ => none
+  toText : K → Option String := fun _ => none
   dictionaryCall : String → Value K → Option (Dictionary K) := fun _ _ => none
   recordFields : String → Option (List String) := fun _ => none
 

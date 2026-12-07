@@ -41,6 +41,11 @@ path = "../mobspy/types.py"
 text = true
 
 [[input_file]]
+name = "rateFunctions"
+path = "../mobspy/expressions/rate_functions.py"
+text = true
+
+[[input_file]]
 name = "pythonExtractor"
 path = "PythonFragment/extract.py"
 text = true
@@ -51,4 +56,4 @@ needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
-needs = ["speciesUtils", "sbmlRunner", "expansion", "modelTypes"]
+needs = ["speciesUtils", "sbmlRunner", "expansion", "modelTypes", "rateFunctions"]

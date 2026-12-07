@@ -7,15 +7,51 @@ or unsupported operand returns `none`. Loops iterate over finite lists or the ke
 
 namespace PythonFragment
 
-private def integerConversion (convert : Rat → Int) : Value K → Option (Value K)
+def integerConversion (convert : Rat → Int) : Value K → Option (Value K)
   | .finiteFloat x => some (.integer (convert x))
   | .integer i => some (.integer i)
   | .boolean b => some (.integer (if b then 1 else 0))
   | _ => none
 
+def iterValues : Value K → Option (List (Value K))
+  | .list xs => some xs
+  | .range n => some ((List.range n).map fun (i : Nat) => .integer i)
+  | .dictionary d => some (d.keys.map Value.string)
+  | _ => none
+
+def textOf (f : Frame K) : Value K → Option String
+  | .string k => f.globals.toText k
+  | _ => none
+
 def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .var name => f.locals name
   | .integer i => some (.integer i)
+  | .stringLit text => return .string (← f.globals.fromText text)
+  | .singleton value => return .list [← eval f value]
+  | .concatLists a b => do
+    let .list xs ← eval f a | none
+    let .list ys ← eval f b | none
+    return .list (xs ++ ys)
+  | .repeatList a b => do
+    let .list xs ← eval f a | none
+    let .integer n ← eval f b | none
+    return .list (List.replicate n.toNat xs).flatten
+  | .length value => do
+    let .list xs ← eval f value | none
+    return .integer xs.length
+  | .rangeTo stop => do
+    let .integer n ← eval f stop | none
+    return .range n.toNat
+  | .joinStrings sep values => do
+    let .list xs ← eval f values | none
+    let parts ← xs.mapM (textOf f)
+    return .string (← f.globals.fromText (sep.intercalate parts))
+  | .flatFor name iter body => do
+    let xs ← eval f iter >>= iterValues
+    let lists ← xs.mapM fun v => do
+      let .list ys ← eval (f.bind name v) body | none
+      return ys
+    return .list lists.flatten
   | .pair a b => return .pair (← eval f a) (← eval f b)
   | .lookup table key => do
     let .dictionary d ← eval f table | none
@@ -45,11 +81,6 @@ private def initField (f : Frame K) (r : RecordValue K) : FieldInit → Option (
     match v with
     | .integer _ | .string _ | .finiteFloat _ | .boolean _ => return r.set field v
     | _ => none
-
-def iterValues : Value K → Option (List (Value K))
-  | .list xs => some xs
-  | .dictionary d => some (d.keys.map Value.string)
-  | _ => none
 
 def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
   match s with
