@@ -12,22 +12,26 @@ private def columnFn := pythonFromFile% "../../mobspy/sbml/runner.py" "_merge_st
 private def mergeFn := pythonFromFile% "../../mobspy/sbml/runner.py" "__add_simulations_data"
 private def env : Globals String := {
   exactArithmetic := true, fromText := some,
+  constants := fun name => if name = "END_FLAG_SPECIES_NAME" then some (.string flagName) else none,
   functionCall := fun name args =>
-    if name = "_merge_stage_column" then (call columnFn args ({} : Globals String)).map Prod.fst else none }
+    if name = "_merge_stage_column" then (call columnFn args ({exactArithmetic := true} : Globals String)).map Prod.fst else none }
 
-def run (a b : Table) : Option (Value String) := (call mergeFn [encode a, encode b] env).map Prod.fst
+variable (ratio : Rat)
+
+def mergeValues (previous incoming : V) := (call mergeFn [previous, incoming, .finiteFloat ratio] env).map Prod.fst
+
+def run (a b : Table) := mergeValues ratio (encode a) (encode b)
 
 private def padded (xs : List Rat) (n : Nat) (fill : Rat) :=
   if xs.isEmpty then List.replicate n fill else xs
 
-private theorem column_call (xs ys : List Rat) (n cut kept : Nat) :
-    env.functionCall "_merge_stage_column" [numbers xs, numbers ys, .integer n, .integer cut, .integer kept] =
+private theorem column_call (xs ys : List Rat) (n kept : Nat) :
+    env.functionCall "_merge_stage_column" [numbers xs, numbers ys, .integer n, .integer kept, .finiteFloat ratio] =
     some (numbers (padded xs n 0 ++
-      (if ys.isEmpty then List.replicate kept (lastOrZero xs) else ys.drop cut))) := by
-  have nonneg : ¬ (cut : Int) < 0 := by omega
+      (if ys.isEmpty then List.replicate kept (lastOrZero xs * ratio) else ys))) := by
   cases xs <;> cases ys <;>
     simp [env, call, columnFn, exec, initial, eval, Frame.bind, numbers, padded, lastOrZero,
-      guard, List.getLast?_cons, nonneg]
+      guard, scalar, List.getLast?_cons]
 
 private theorem column_padded (t : Table) (h : aligned t) (k : String) (fill : Rat) :
     padded ((t.lookup k).getD []) (times t).length fill = column t k fill := by
@@ -87,16 +91,16 @@ private theorem get_default (t : Table) (k : String) :
   rw [lookup_rows]; cases t.lookup k <;> rfl
 
 private def loaded (a b : Table) :=
-  ((initial mergeFn [encode a, encode b] env).bind "previous_time" (numbers (times a))).bind
+  ((initial mergeFn [encode a, encode b, .finiteFloat ratio] env).bind "previous_time" (numbers (times a))).bind
     "stage_time" (numbers (times b))
 
 private def ready (a b : Table) :=
-  ((((loaded a b).bind "start" (.integer (cut a b))).bind "offset" (.finiteFloat (lastOrZero (times a)))).bind
+  ((((loaded ratio a b).bind "start" (.integer (cut a b))).bind "offset" (.finiteFloat (lastOrZero (times a)))).bind
     "kept_time" (numbers (kept a b))).bind "times" (numbers (clock a b))
 
 private theorem prepare (a b : Table) (timeEntry : b.lookup "Time" = some (times b)) :
-    exec mergeFn.body (initial mergeFn [encode a, encode b] env) = some (ready a b) := by
-  let f := initial mergeFn [encode a, encode b] env
+    exec mergeFn.body (initial mergeFn [encode a, encode b, .finiteFloat ratio] env) = some (ready ratio a b) := by
+  let f := initial mergeFn [encode a, encode b, .finiteFloat ratio] env
   let p := f.bind "previous_time" (numbers (times a))
   have readOld : eval f (.dictGet (.var "added_data") (.stringLit "Time") .emptyList) =
       some (numbers (times a)) := congrArg some (get_default a "Time")
@@ -129,9 +133,9 @@ private theorem prepare (a b : Table) (timeEntry : b.lookup "Time" = some (times
 
 private theorem species_result (a b : Table) (ha : aligned a) (hb : aligned b) (k : String)
     (hk : k ≠ "Time") :
-    env.functionCall "_merge_stage_column" [numbers ((a.lookup k).getD []), numbers ((b.lookup k).getD []),
-      .integer (times a).length, .integer (cut a b), .integer (kept a b).length] =
-      some (numbers (joined a b k)) := by
+    env.functionCall "_merge_stage_column" [numbers ((a.lookup k).getD []), numbers (((b.lookup k).getD []).drop (cut a b)),
+      .integer (times a).length, .integer (kept a b).length, .finiteFloat (carryScale k ratio)] =
+      some (numbers (joined ratio a b k)) := by
   rw [column_call]
   have hlast := last_padded ((a.lookup k).getD []) (times a).length
   rw [column_padded a ha] at hlast
@@ -143,54 +147,69 @@ private theorem species_result (a b : Table) (ha : aligned a) (hb : aligned b) (
     | nil =>
       have len : (times b).length = 0 := (hb k [] hx).symm
       simp [column, hx, kept, len]
-    | cons => simp [column, hx]
+    | cons x xs =>
+      simp only [column, hx, Option.getD_some]
+      split
+      · rename_i empty
+        have len := hb k (x :: xs) hx
+        have noRows : (kept a b).length = 0 := by
+          have short := List.isEmpty_iff_length_eq_zero.mp empty
+          simpa [kept, List.length_drop, len] using short
+        have dropped := List.isEmpty_iff.mp empty
+        simp [noRows, dropped, cut] at *
+      · rfl
 
 private def cell : Expr := match mergeFn.result with
   | .tableFor _ _ _ body => body
   | _ => .emptyList
 
 private theorem cell_correct (a b : Table) (ha : aligned a) (hb : aligned b) (k : String) :
-    eval ((ready a b).bind "key" (.string k)) cell = some (numbers (joined a b k)) := by
+    eval ((ready ratio a b).bind "key" (.string k)) cell = some (numbers (joined ratio a b k)) := by
   by_cases hk : k = "Time"
   · subst k
     change some (numbers (clock a b)) = _
     simp [clock, joined, before, after, kept]
   · have getA : ((rows a).lookup k).getD (.list []) = numbers ((a.lookup k).getD []) := get_default a k
     have getB : ((rows b).lookup k).getD (.list []) = numbers ((b.lookup k).getD []) := get_default b k
-    simpa [cell, mergeFn, eval, ready, loaded, initial, Frame.bind, encode, env, numbers,
-      hk, getA, getB] using species_result a b ha hb k hk
+    have nonneg : ¬ (cut a b : Int) < 0 := by omega
+    by_cases flag : k = flagName
+    · subst k
+      simpa [cell, mergeFn, eval, ready, loaded, initial, Frame.bind, encode, env, numbers,
+        carryScale, hk, getA, getB, nonneg, List.map_drop, show mkRat 1 1 = 1 by decide] using species_result ratio a b ha hb flagName hk
+    · simpa [cell, mergeFn, eval, ready, loaded, initial, Frame.bind, encode, env, numbers,
+        carryScale, flag, hk, getA, getB, nonneg, List.map_drop] using species_result ratio a b ha hb k hk
 
 /-- Domain and column values of the dictionary returned by the extracted Python
 function. Inputs have finite numeric columns in common time units. The initial
 accumulator may be empty; the incoming backend table has a Time column. -/
 theorem merge_correct (a b : Table) (ha : aligned a) (hb : aligned b)
     (timeEntry : b.lookup "Time" = some (times b)) :
-    run a b = some (encode ((outputKeys a b).map fun k => (k, joined a b k))) := by
-  have h := prepare a b timeEntry
-  change (call mergeFn [encode a, encode b] env).map Prod.fst = _
+    run ratio a b = some (encode ((outputKeys a b).map fun k => (k, joined ratio a b k))) := by
+  have h := prepare ratio a b timeEntry
+  change (call mergeFn [encode a, encode b, .finiteFloat ratio] env).map Prod.fst = _
   unfold call
-  rw [show (guard ([encode a, encode b].length = mergeFn.params.length) : Option Unit) = some () from rfl]
+  rw [show (guard ([encode a, encode b, .finiteFloat ratio].length = mergeFn.params.length) : Option Unit) = some () from rfl]
   simp only [Option.bind_eq_bind, Option.bind_some, h]
-  have each := cell_correct a b ha hb
-  have vals : eval (ready a b) mergeFn.result = some (encode ((outputKeys a b).map fun k => (k, joined a b k))) := by
+  have each := cell_correct ratio a b ha hb
+  have vals : eval (ready ratio a b) mergeFn.result = some (encode ((outputKeys a b).map fun k => (k, joined ratio a b k))) := by
     have dom (t : Table) : (rows t).map Prod.fst = keys t := by simp [rows, keys, List.map_map]
     change (do
       let vals ← ((rows a).map Prod.fst ++ ((rows b).map Prod.fst).filter
         (fun k => !((rows a).map Prod.fst).contains k)).mapM fun k => do
-        return (k, ← eval ((ready a b).bind "key" (.string k)) cell)
+        return (k, ← eval ((ready ratio a b).bind "key" (.string k)) cell)
       return Value.table vals) = _
     simp only [dom]
-    rw [mapM_values (value := fun k => (k, numbers (joined a b k))) (by intro k _; simp [each])]
+    rw [mapM_values (value := fun k => (k, numbers (joined ratio a b k))) (by intro k _; simp [each])]
     simp [encode, rows, List.map_map, Function.comp_def, outputKeys]
   rw [vals]
   rfl
 
 /-- Look up a column of the actual returned Python dictionary. -/
 def returnedColumn (a b : Table) (k : String) : Option (Value String) := do
-  let .table result ← run a b | none
+  let .table result ← run ratio a b | none
   result.lookup k
 
-private theorem lookup_output (ks : List String) (k : String) (h : k ∈ ks) (col : String → List Rat) :
+theorem lookup_output (ks : List String) (k : String) (h : k ∈ ks) (col : String → List Rat) :
     (ks.map (fun x => (x, col x))).lookup k = some (col k) := by
   induction ks with
   | nil => simp at h
@@ -205,12 +224,12 @@ private theorem lookup_output (ks : List String) (k : String) (h : k ∈ ks) (co
 also identifies the timestamp and padded species value at each valid index. -/
 theorem rows_correct (a b : Table) (ha : aligned a) (hb : aligned b)
     (timeEntry : b.lookup "Time" = some (times b)) (k : String) (present : k ∈ outputKeys a b) :
-    ∃ xs : List Rat, returnedColumn a b k = some (.list (xs.map .finiteFloat)) ∧
+    ∃ xs : List Rat, returnedColumn ratio a b k = some (.list (xs.map .finiteFloat)) ∧
       xs.length = (times a).length + ((times b).length - skip (times a) (times b)) ∧
       (∀ i < (times a).length, xs[i]? = (before a k)[i]?) ∧
-      (∀ j, xs[(times a).length + j]? = (after a b k)[skip (times a) (times b) + j]?) := by
-  refine ⟨joined a b k, ?_, joined_length a b ha hb k, previous_row a b ha k, stage_row a b ha k⟩
-  simp [returnedColumn, merge_correct a b ha hb timeEntry, encode, lookup_rows,
+      (∀ j, xs[(times a).length + j]? = (after ratio a b k)[skip (times a) (times b) + j]?) := by
+  refine ⟨joined ratio a b k, ?_, joined_length ratio a b ha hb k, previous_row ratio a b ha k, stage_row ratio a b ha k⟩
+  simp [returnedColumn, merge_correct ratio a b ha hb timeEntry, encode, lookup_rows,
     lookup_output _ k present, numbers]
 
 end MobsPySource.StageMerge

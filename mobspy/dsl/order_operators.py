@@ -10,7 +10,6 @@ that is a also a reaction operator.
 from __future__ import annotations
 
 import warnings
-from copy import deepcopy
 from typing import Any, Protocol, runtime_checkable
 
 from mobspy.compiler.species_strings import (
@@ -26,6 +25,30 @@ from mobspy.exceptions import ReactionError
 from mobspy.species_names import encode_species
 
 _REVERSIBLE_RATE_PAIR_LEN = 2
+
+
+def _next_reactant(
+    group: tuple[Any, Any], candidates: list[Any], cursors: dict[tuple[Any, Any], int]
+) -> Any:
+    """Select the next occurrence for this (species, label) group."""
+    index = cursors.get(group, 0)
+    parent = candidates[index]
+    cursors[group] = (index + 1) % len(candidates)
+    return parent
+
+
+def _product_coordinates(
+    parent: list[Any], changes: set[str] | str, owners: dict[str, Any]
+) -> list[Any]:
+    """Copy the selected parent and replace the coordinates named by the product."""
+    species = parent[0]
+    product = parent.copy()
+    product[0] = species.get_name()
+    for characteristic in changes:
+        axis = owners[characteristic]
+        index = species.get_index_from_reference_dict(axis)
+        product[index] = characteristic
+    return product
 
 
 @runtime_checkable
@@ -99,17 +122,9 @@ class __Operator_Base:  # noqa: N801  # legacy DSL public API name
             ref_characteristics_to_object: Characteristics as keys and meta-species
                 objects as values.
         """
-        species_object = species_string[0]
-        species_to_return_list: list[Any] = (
-            [species_object.get_name(), *deepcopy(species_string[1:])]
-            if len(species_string) > 1
-            else [species_object.get_name()]
+        species_to_return_list = _product_coordinates(
+            species_string, characteristics_to_transform, ref_characteristics_to_object
         )
-
-        for characteristic in characteristics_to_transform:
-            obj = ref_characteristics_to_object[characteristic]
-            i = species_object.get_index_from_reference_dict(obj)
-            species_to_return_list[i] = characteristic
 
         if isinstance(species_to_return_list[-1], float):
             return encode_species(species_to_return_list[:-1]), species_to_return_list[
@@ -200,8 +215,6 @@ class __Operator_Base:  # noqa: N801  # legacy DSL public API name
                 objects directly added to as values.
         """
         round_robin_index: dict[tuple[Any, Any], int] = {}
-        for species, label in [(e["species"], e["label"]) for e in product_species]:
-            round_robin_index[(species, label)] = 0
 
         products: list[list[tuple[Any, Any]]] = []
         for species, label, characteristics, stoichiometry in [
@@ -222,12 +235,10 @@ class __Operator_Base:  # noqa: N801  # legacy DSL public API name
 
             # Simple round robin
             try:
-                species_to_transform_string = order_dictionary[(species, label)][
-                    round_robin_index[(species, label)]
-                ]
-                round_robin_index[(species, label)] = (
-                    round_robin_index[(species, label)] + 1
-                ) % len(order_dictionary[(species, label)])
+                group = (species, label)
+                species_to_transform_string = _next_reactant(
+                    group, order_dictionary[group], round_robin_index
+                )
 
                 # Return in list of lists format for combination later
                 products.append(

@@ -8,6 +8,7 @@ import pytest
 
 LEAN = Path(__file__).resolve().parents[1]
 COUNTER = Path("mobspy/dsl/species_utils.py")
+ORDER_OPERATORS = Path("mobspy/dsl/order_operators.py")
 EXPANSION = Path("mobspy/compiler/expansion.py")
 RATES = Path("mobspy/expressions/rate_functions.py")
 CONVERSION = Path("mobspy/results/process_data.py")
@@ -20,6 +21,42 @@ RUNNER = Path("mobspy/sbml/runner.py")
 @pytest.mark.parametrize(
     ("target", "original", "mutation", "proof"),
     [
+        (
+            EXPANSION,
+            "if not choices:",
+            "if choices:",
+            "ProductResolution",
+        ),
+        (
+            ORDER_OPERATORS,
+            "parent = candidates[index]",
+            "parent = candidates[0]",
+            "ProductSelection",
+        ),
+        (
+            ORDER_OPERATORS,
+            "product[index] = characteristic",
+            "product[1] = characteristic",
+            "ProductCoordinates",
+        ),
+        (
+            EXPANSION,
+            "yield from itertools_product(*list_of_lists)",
+            "yield from itertools_product(list_of_lists)",
+            "Combinations",
+        ),
+        (
+            RUNNER,
+            "history[key] = (",
+            'history["A"] = (',
+            "SpeciesHistory",
+        ),
+        (
+            RUNNER,
+            "[last * volume_ratio] * kept",
+            "[last] * kept",
+            "StageMerge",
+        ),
         (
             RUNNER,
             "enumerate(data[flag_name], start=1)",
@@ -94,6 +131,12 @@ RUNNER = Path("mobspy/sbml/runner.py")
         ),
     ],
     ids=[
+        "accept-empty-product-pools",
+        "always-copy-first-parent",
+        "always-change-first-axis",
+        "use-one-pool-instead-of-two",
+        "store-all-species-under-one-key",
+        "carry-concentration-without-volume",
         "drop-triggering-sample",
         "omit-tauleap-at-transfer",
         "ignore-sample-volume",
@@ -119,6 +162,7 @@ def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof)
         COUNTER,
         RUNNER,
         EXPANSION,
+        ORDER_OPERATORS,
         TYPES,
         RATES,
         SCALING,

@@ -483,3 +483,53 @@ def test_family_total_combines_reported_and_omitted_columns():
     assert stage.fres["A.blue"][-1] == pytest.approx(5 - 5 / math.e, rel=1e-5)
     assert stage.fres["A.grey"] == pytest.approx([17] * len(times))
     assert stage.fres["A"] == pytest.approx([22] * len(times))
+
+
+def _constant_plain_stage(initial, volume, method="deterministic"):
+    a, catalyst = BaseSpecies(["A", "Catalyst"])
+    a(initial)
+    a + catalyst >> catalyst @ 1
+    stage = Simulation(a | catalyst)
+    stage.volume, stage.duration, stage.simulation_method = volume, 1, method
+    return stage
+
+
+@pytest.mark.parametrize(
+    ("initial", "first_method", "gap_method", "final_method", "expected"),
+    [
+        (12, "deterministic", "deterministic", "deterministic", 12),
+        (0, "deterministic", "deterministic", "deterministic", 0),
+        (14.75, "deterministic", "stochastic", "tauleap", 14),
+        (15, "stochastic", "deterministic", "directmethod", 15),
+    ],
+)
+def test_reappearing_species_uses_last_active_amount(
+    initial, first_method, gap_method, final_method, expected
+):
+    first = _constant_plain_stage(initial, 11 * u.L, first_method)
+    clock = BaseSpecies(["Clock"])
+    clock(10)
+    clock >> Zero @ 1
+    gap = Simulation(clock)
+    gap.volume, gap.duration, gap.simulation_method = 3000 * u.mL, 1, gap_method
+    final = _constant_plain_stage(91, 2 * u.L, final_method)
+    chain = first + gap + final
+    chain.run(jobs=1, plot_data=False, save_data=False, output_concentration=False)
+    assert chain.fres["A"][-1] == pytest.approx(expected)
+
+
+def test_reappearing_species_uses_terminal_amount_in_source_units():
+    a = BaseSpecies(["A"])
+    a(12 * u.nanomole)
+    a >> Zero @ (1 / u.second)
+    first = Simulation(a)
+    first.volume, first.duration = 2 * u.mL, math.log(2) * u.second
+    clock = BaseSpecies(["Clock"])
+    clock(10)
+    clock >> Zero @ 1
+    gap = Simulation(clock)
+    gap.duration = 1
+    final = _constant_plain_stage(91 * u.micromole, 3 * u.L)
+    chain = first + gap + final
+    chain.run(jobs=1, plot_data=False, save_data=False, unit_y=u.nanomole)
+    assert chain.fres["A"][-1] == pytest.approx(6, rel=1e-5)

@@ -44,7 +44,7 @@ from mobspy.types import SampledTimeSeries
     ],
 )
 def test_stage_rows(previous, stage, expected):
-    assert merge(previous, stage) == expected
+    assert merge(previous, stage, volume_ratio=1.0) == expected
 
 
 @pytest.mark.slow
@@ -170,3 +170,37 @@ def test_empty_conditional_chunk_reports_failure(monkeypatch):
     stage.duration = a <= 7
     with pytest.raises(SimulationError, match="Conditional stage returned no samples"):
         stage.run(jobs=1, plot_data=False, save_data=False)
+
+
+@pytest.mark.parametrize("concentration", [False, True])
+def test_inactive_species_keeps_its_amount_across_stages(concentration):
+    a, b, catalyst = BaseSpecies(["A", "B", "Catalyst"])
+    a(12)
+    b(30)
+    a + catalyst >> catalyst @ 1
+    b >> Zero @ 1
+    first, second, third = Simulation(a | catalyst), Simulation(b), Simulation(b)
+    first.volume, second.volume, third.volume = 3 * u.L, 6000 * u.mL, 2 * u.L
+    first.duration = second.duration = third.duration = 1
+    chain = first + second + third
+    chain.run(
+        jobs=1, plot_data=False, save_data=False, output_concentration=concentration
+    )
+    times = chain.fres["Time"]
+    volumes = [3 if t <= 1 else 6 if t <= 2 else 2 for t in times]
+    expected = (
+        [12 / volume for volume in volumes] if concentration else [12] * len(times)
+    )
+    assert chain.fres["A"] == pytest.approx(expected)
+
+
+def test_stage_without_retained_samples_keeps_last_volume():
+    data = {"Time": [0, 1], "A": [4, 4], END_FLAG_SPECIES_NAME: [1, 1]}
+    volumes = [3, 3]
+    for stage_time, volume in [([0], 24), ([0, 1], 6)]:
+        ratio = runner._carry_volume_ratio(volumes, volume)
+        data = merge(data, {"Time": stage_time}, ratio)
+        volumes = runner._merge_sample_volumes(volumes, data["Time"], volume)
+    assert volumes == [3, 3, 6]
+    assert data["A"] == [4, 4, 2]
+    assert data[END_FLAG_SPECIES_NAME] == [1, 1, 1]

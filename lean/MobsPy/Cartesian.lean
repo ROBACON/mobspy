@@ -52,4 +52,12 @@ theorem nodup_assignments {axes : List (List α)} (h : ∀ axis ∈ axes, axis.N
     exact nodup_crossWith List.cons.inj (h axis (by simp))
       (ih fun a ha => h a (by simp [ha]))
 
+/-- Count combinations with multiplicity, including the empty product of sizes. -/
+theorem length_assignments (axes : List (List α)) :
+    (assignments axes).length = (axes.map List.length).prod := by
+  induction axes with
+  | nil => rfl
+  | cons xs rest ih =>
+    simp [assignments, crossWith, List.length_flatMap, List.map_const', List.sum_replicate_nat, ih]
+
 end MobsPy

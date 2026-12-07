@@ -20,6 +20,8 @@ inductive Value (K : Type) where
   | range (stop : Nat)
   | noneValue
   | boolean (b : Bool)
+  | listRef
+  | tableRef
   | table (rows : List (K × Value K))
   | dictionary (d : Dictionary K)
   | object (className : String) (field : String → Option (Value K))
@@ -35,6 +37,8 @@ inductive Value (K : Type) where
 structure Globals (K : Type) where
   /-- Opt in to exact rational arithmetic for physical-unit proofs. -/
   exactArithmetic : Bool := false
+  /-- Read-only module constants in the supplied environment. -/
+  constants : String → Option (Value K) := fun _ => none
   /-- Printed form of a finite scalar, supplied for proofs about formatting. -/
   formatNumber : Rat → Option String := fun _ => none
   fromText : String → Option K := fun _ => none
@@ -52,6 +56,8 @@ def RecordValue.set (r : RecordValue K) (name : String) (v : Value K) : RecordVa
 structure Frame (K : Type) where
   locals : String → Option (Value K)
   dict : Dict K
+  tableValues : K → Option (Value K) := fun _ => none
+  listValues : Option (List (Value K)) := none
   keys : List K := []
   record : Option (RecordValue K) := none
   globals : Globals K := {}

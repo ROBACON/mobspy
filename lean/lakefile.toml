@@ -1,5 +1,5 @@
 name = "mobspyProofs"
-defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction", "checkFiring", "MobsPySource"]
+defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction", "checkFiring", "checkBinaryFamily", "MobsPySource"]
 testDriver = "MobsPyTests"
 
 [[lean_lib]]
@@ -19,6 +19,15 @@ root = "CheckMassAction"
 [[lean_exe]]
 name = "checkFiring"
 root = "CheckFiring"
+
+[[lean_exe]]
+name = "checkBinaryFamily"
+root = "CheckBinaryFamily"
+
+[[input_file]]
+name = "orderOperators"
+path = "../mobspy/dsl/order_operators.py"
+text = true
 
 [[input_file]]
 name = "speciesUtils"
@@ -71,4 +80,4 @@ needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
-needs = ["speciesUtils", "sbmlRunner", "expansion", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion"]
+needs = ["orderOperators", "speciesUtils", "sbmlRunner", "expansion", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion"]

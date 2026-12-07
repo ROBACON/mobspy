@@ -21,6 +21,12 @@ elab "pythonFromFile% " path:str name:str : term => do
   let json ← readSource "function" path.getString name.getString
   return toExpr (← Lean.ofExcept (fromJson? (α := Function) json))
 
+/-- Observe a pure guarded function's terminal return or explicit exception.
+Outcomes carry a None or exception-class tag and the value or message. -/
+elab "pythonCheckedFromFile% " path:str name:str : term => do
+  let json ← readSource "checked" path.getString name.getString
+  return toExpr (← Lean.ofExcept (fromJson? (α := Function) json))
+
 elab "pythonDataclassFields% " path:str name:str : term => do
   let json ← readSource "fields" path.getString name.getString
   return toExpr (← Lean.ofExcept (fromJson? (α := List String) json))
@@ -28,5 +34,10 @@ elab "pythonDataclassFields% " path:str name:str : term => do
 elab "pythonClosureFromFile% " path:str name:str : term => do
   let json ← readSource "closure" path.getString name.getString
   return toExpr (← Lean.ofExcept (fromJson? (α := ClosureFunction) json))
+
+/-- Observe the yielded sequence of a finite, fully exhausted delegating generator. -/
+elab "pythonYieldedFromFile% " path:str name:str : term => do
+  let json ← readSource "generator" path.getString name.getString
+  return toExpr (← Lean.ofExcept (fromJson? (α := Function) json))
 
 end PythonFragment

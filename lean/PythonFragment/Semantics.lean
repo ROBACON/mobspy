@@ -43,6 +43,17 @@ def runEnumerated (index value : String) (test body fallback : Frame K → Optio
     let .boolean matched ← test row | none
     if matched then body row else runEnumerated index value test body fallback xs (i + 1) row
 
+/-- Resolve a Python integer index, including negative indexing. -/
+def listIndex (size : Nat) (i : Int) : Option Nat := do
+  let j := if i < 0 then size + i else i
+  guard (0 ≤ j ∧ j.toNat < size)
+  return j.toNat
+
+@[simp] theorem listIndex_nat {i size : Nat} (h : i < size) :
+    listIndex size (i : Int) = some i := by
+  have pos : ¬ (i : Int) < 0 := by omega
+  simp [listIndex, guard, pos, h]
+
 def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .var name => f.locals name
   | .functionRef name => some (.callable name)
@@ -50,6 +61,11 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .stringLit text => return .string (← f.globals.fromText text)
   | .floatRatio n d => return .finiteFloat (mkRat n d)
   | .noneLit => return .noneValue
+  | .logicalNot value => do
+    match ← eval f value with
+    | .list xs => return .boolean xs.isEmpty
+    | .boolean b => return .boolean (!b)
+    | _ => none
   | .above left right => do
     let x ← eval f left >>= scalar
     let y ← eval f right >>= scalar
@@ -88,10 +104,13 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .integer i ← eval f start | none
     return .list (xs.drop (if i < 0 then (xs.length + i).toNat else i.toNat))
   | .dictGet table key fallback => do
-    let .table rows ← eval f table | none
+    let t ← eval f table
     let .string k ← eval f key | none
     let v ← eval f fallback
-    return (rows.lookup k).getD v
+    match t with
+    | .table rows => return (rows.lookup k).getD v
+    | .tableRef => return (f.tableValues k).getD v
+    | _ => none
   | .tableFor name left right body => do
     let .table l ← eval f left | none
     let .table r ← eval f right | none
@@ -103,10 +122,22 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .list xs ← eval f a | none
     let .list ys ← eval f b | none
     return .list (xs ++ ys)
+  | .modulo a b => do
+    let .integer x ← eval f a | none
+    let .integer y ← eval f b | none
+    guard (0 < y)
+    return .integer (x % y)
   | .divide a b => do
-    let .unit x ← eval f a | none
-    let .unit y ← eval f b | none
-    return .unit (fun u => x u - y u)
+    let x ← eval f a
+    let y ← eval f b
+    match x, y with
+    | .unit p, .unit q => return .unit (fun u => p u - q u)
+    | _, _ =>
+      guard f.globals.exactArithmetic
+      let numerator ← scalar x
+      let denominator ← scalar y
+      guard (denominator ≠ 0)
+      return .finiteFloat (numerator / denominator)
   | .multiply a b => do
     let x ← eval f a
     let y ← eval f b
@@ -143,6 +174,10 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     | some (.callable label) => f.globals.functionCall label vs
     | none => f.globals.functionCall name vs
     | _ => none
+  | .methodArg owner name arg => do
+    let obj ← eval f owner
+    let .object tag _ := obj | none
+    f.globals.functionCall (tag ++ "." ++ name) [obj, ← eval f arg]
   | .method owner name => do
     let obj ← eval f owner
     let .object tag _ := obj | none
@@ -183,12 +218,14 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .pair a b => return .pair (← eval f a) (← eval f b)
   | .lookup table key => do
     let t ← eval f table
-    let .string k ← eval f key | none
-    match t with
-    | .table rows => rows.lookup k
-    | .dictionary d => return .integer (← d.lookup k)
-    | .mapping lookup => return .identity (← lookup k)
-    | _ => none
+    let i ← eval f key
+    match t, i with
+    | .list xs, .integer j => xs[← listIndex xs.length j]?
+    | .table rows, .string k => rows.lookup k
+    | .tableRef, .string k => f.tableValues k
+    | .dictionary d, .string k => return .integer (← d.lookup k)
+    | .mapping lookup, .string k => return .identity (← lookup k)
+    | _, _ => none
   | .roundInt a => eval f a >>= integerConversion roundEven
   | .truncateInt a => eval f a >>= integerConversion truncateInt
   | .isStr a => do
@@ -224,6 +261,10 @@ private def initField (f : Frame K) (r : RecordValue K) : FieldInit → Option (
 def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
   match s with
   | .setAdd .. => none  -- Requires the shared-set interpreter.
+  | .copyList name src => do
+    let .list xs ← eval f src | none
+    guard f.listValues.isNone
+    return {f.bind name .listRef with listValues := some xs}
   | .newRecord name cls fields => do
     let declared ← f.globals.recordFields cls
     let names := fields.map fun | .emptyList k | .scalar k _ => k
@@ -243,10 +284,17 @@ def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
     let .pair x y ← eval f e | none
     return (f.bind a x).bind b y
   | .store d k e => do
-    let .integer i ← eval f e | none
-    let .dictRef ← eval f d | none
-    let .string key ← eval f k | none
-    return f.write key i
+    let v ← eval f e
+    let dest ← eval f d
+    let key ← eval f k
+    match dest, key, v with
+    | .dictRef, .string k, .integer i => return f.write k i
+    | .tableRef, .string k, _ => return {f with tableValues := fun x => if x = k then some v else f.tableValues x}
+    | .listRef, .integer i, _ => do
+      let xs ← f.listValues
+      let j ← listIndex xs.length i
+      return {f with listValues := some (xs.set j v)}
+    | _, _, _ => none
   | .addTo d k e => do
     let .dictRef ← eval f d | none
     let .string key ← eval f k | none
@@ -256,12 +304,16 @@ def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
   | .branch t a b => do
     let .boolean cond ← eval f t | none
     if cond then exec a f else exec b f
+  | .loopItems key value table body => do
+    let .table rows ← eval f table | none
+    rows.foldlM (fun st (k, v) => exec body ((st.bind key (.string k)).bind value v)) f
   | .loop name it body => do
     let xs ← eval f it >>= iterValues
     xs.foldlM (fun st v => exec body (st.bind name v)) f
 
-def initial (fn : Function) (args : List (Value K)) (globals : Globals K := {}) : Frame K :=
-  let empty : Frame K := { locals := fun _ => none, dict := fun _ => none, globals }
+def initial (fn : Function) (args : List (Value K)) (globals : Globals K := {})
+    (tableValues : K → Option (Value K) := fun _ => none) : Frame K :=
+  let empty : Frame K := { locals := globals.constants, dict := fun _ => none, globals, tableValues }
   let bound := (fn.params.zip args).foldl (fun f (name, value) => f.bind name value) empty
   match fn.table with
   | none => bound
@@ -269,10 +321,10 @@ def initial (fn : Function) (args : List (Value K)) (globals : Globals K := {}) 
 
 /-- Call with positional arguments, returning the value together with the frame
 that owns locally allocated objects. -/
-def call [DecidableEq K] (fn : Function) (args : List (Value K)) (globals : Globals K := {}) :
-    Option (Value K × Frame K) := do
+def call [DecidableEq K] (fn : Function) (args : List (Value K)) (globals : Globals K := {})
+    (tableValues : K → Option (Value K) := fun _ => none) : Option (Value K × Frame K) := do
   guard (args.length = fn.params.length)
-  let f ← exec fn.body (initial fn args globals)
+  let f ← exec fn.body (initial fn args globals tableValues)
   return (← eval f fn.result, f)
 
 def runDictionary [DecidableEq K] (fn : Function) (args : List (Value K)) :

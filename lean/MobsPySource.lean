@@ -2,6 +2,10 @@ import MobsPySource.CountStoichiometry
 import MobsPySource.StageSeed
 import MobsPySource.ReactionFiring
 import MobsPySource.ConstructReaction
+import MobsPySource.BinaryExpansion
+import MobsPySource.ProductResolution
+import MobsPySource.ProductSelection
+import MobsPySource.ProductCoordinates
 import MobsPySource.MassActionRates
 import MobsPySource.RateTargets
 import MobsPySource.ArithmeticRates
@@ -9,3 +13,5 @@ import MobsPySource.ParameterRegistration
 import MobsPySource.StageMerge
 import MobsPySource.SampleVolumes
 import MobsPySource.ConditionalStop
+import MobsPySource.InactiveSpecies
+import MobsPySource.SpeciesHistory

@@ -16,6 +16,7 @@ from mobspy.constants import END_FLAG_SPECIES_NAME
 from mobspy.exceptions import SimulationError
 from mobspy.lazy_import import LazyImporter as ipm_LazyImporter
 from mobspy.mobspy_logging import get_logger
+from mobspy.species_names import display_species
 from mobspy.types import (
     ConcreteSpeciesId,
     RunSettings,
@@ -68,26 +69,21 @@ def job_execution(
 ) -> list[dict[str, list[float]]]:
     """Execute simulation repetitions in parallel via joblib."""
 
-    def __single_run(packed: int) -> dict[str, list[float]]:
-        i = packed
+    stages = list(zip(params, models, strict=True))
+
+    def __single_run(i: int) -> dict[str, list[float]]:
 
         added_data: dict[str, list[float]] = {}
         sample_volumes: list[float] = []
-        reformatted_data: dict[str, list[float]] = {}
-        for j, (sim_par, template) in enumerate(zip(params, models, strict=True)):
-            # Keep each stage's seed private to this repetition and its restarts.
+        # Only concrete species write here. Each value carries the stage whose
+        # units and solver produced it, even across intervening inactive stages.
+        history: dict[str, tuple[float, int]] = {}
+        for j, (sim_par, template) in enumerate(stages):
             model = deepcopy(template)
-            if j > 0:
-                prev_mc = getattr(models[j - 1], "model_context", None)
-                sbml_str = __sbml_new_initial_values(
-                    reformatted_data,
-                    model,
-                    sim_par,
-                    previous_stage=params[j - 1],
-                    source_model_context=prev_mc,
-                )
-            else:
-                sbml_str = __sbml_new_initial_values({}, model, sim_par)
+            display_keys = {key: display_species(key) for key in model.species_for_sbml}
+            if j:
+                _restore_stage(history, model, display_keys, j, stages)
+            sbml_str = _build_stage_sbml(model)
 
             # Use the same compartment size as the SBML writer.
             volume = model.parameters_for_sbml.get("volume", (1.0, ""))[0]
@@ -118,21 +114,27 @@ def job_execution(
                         reported = finished
                         end_condition_not_satisfied = False
 
+                submitted = {
+                    display_keys[key]: amount
+                    for key, amount in model.species_for_sbml.items()
+                }
                 reformatted_data = __remap_species(
                     reported,
                     model.mappings,
-                    {
-                        name: amount / volume
-                        for name, amount in model.species_for_sbml.items()
-                    },
+                    {key: amount / volume for key, amount in submitted.items()},
                 )
+                if end_condition_not_satisfied or j + 1 < len(models):
+                    _remember_stage(history, submitted, reported, volume, j)
                 if end_condition_not_satisfied:
-                    # Seed the next chunk only after reconstructing the one just run.
-                    sbml_str = __sbml_new_initial_values(reported, model, sim_par)
+                    _restore_stage(history, model, display_keys, j, stages)
+                    sbml_str = _build_stage_sbml(model)
                     duration *= 2
 
                 normalized = normalize_time_series(reformatted_data, source, target)
-                added_data = __add_simulations_data(added_data, normalized)
+                volume_ratio = _carry_volume_ratio(sample_volumes, output_volume)
+                added_data = __add_simulations_data(
+                    added_data, normalized, volume_ratio
+                )
                 sample_volumes = _merge_sample_volumes(
                     sample_volumes, added_data["Time"], output_volume
                 )
@@ -225,69 +227,72 @@ def _stage_seed_amount(
     return value
 
 
-def __sbml_new_initial_values(
-    data: dict[str, list[float]],
+def _last_reported_amount(
+    samples: list[float], submitted: float, volume: float
+) -> float:
+    """Recover the last amount, or use the submitted amount for an omitted species."""
+    return samples[-1] * volume if samples else submitted
+
+
+def _remember_stage(
+    history: dict[str, tuple[float, int]],
+    submitted: dict[str, float],
+    reported: dict[str, list[float]],
+    volume: float,
+    stage: int,
+) -> None:
+    for key, initial in submitted.items():
+        history[key] = (
+            _last_reported_amount(reported.get(key, []), initial, volume),
+            stage,
+        )
+
+
+def _restore_stage(
+    history: dict[str, tuple[float, int]],
     model: CompiledModelDict,
-    sim_para: RunSettings,
-    previous_stage: RunSettings | None = None,
-    source_model_context: Any = None,
-) -> str:
-    """Update this stage's private seed and serialize the same amounts to SBML."""
-    species_for_sbml = model.species_for_sbml
-
-    # BasiCO returns concentrations (amount/volume) when
-    # hasOnlySubstanceUnits=False. Multiply by compartment volume
-    # to recover amounts for species_for_sbml (used as initialAmount).
-    # `data` comes from whichever model last produced it, which may differ
-    # from `model` (the one being seeded) when concatenating simulations
-    # with different volumes; the source context supplies its compartment volume.
-    source = source_model_context or model.model_context
-    _vol = source.resolved_volume_magnitude if source is not None else sim_para.volume
-
-    target_method = sim_para.simulation_method.lower()
-    # Conditional restarts continue the current stage.
-    previous_method = (previous_stage or sim_para).simulation_method.lower()
-    target_uses_items = (
-        model.model_context is None or model.model_context.substance_unit is None
-    )
-    for key in data:
-        if key == "Time":
+    display_keys: dict[str, str],
+    stage: int,
+    stages: list[tuple[RunSettings, CompiledModelDict]],
+) -> None:
+    """Install each species' last active amount in the target model's native units."""
+    target = model.model_context
+    target_method = stages[stage][0].simulation_method.lower()
+    target_uses_items = target is None or target.substance_unit is None
+    factors: dict[int, float] = {}
+    for key, name in display_keys.items():
+        if key == END_FLAG_SPECIES_NAME:
+            model.species_for_sbml[key] = 0
             continue
-        parts = key.split(".")
-        sbml_key = ConcreteSpeciesId(
-            base=parts[0], characteristics=tuple(parts[1:])
-        ).to_sbml_id()
-        if sbml_key not in species_for_sbml:
+        saved = history.get(name)
+        if saved is None:
             continue
-        try:
-            final_val = list(data[key])[-1] * _vol
-            if source_model_context is not None and model.model_context is not None:
-                final_val *= amount_factor(source_model_context, model.model_context)
-            species_for_sbml[sbml_key] = _stage_seed_amount(
-                final_val, previous_method, target_method, target_uses_items
+        amount, source_stage = saved
+        if source_stage not in factors:
+            source = stages[source_stage][1].model_context
+            factors[source_stage] = (
+                amount_factor(source, target)
+                if source_stage != stage and source is not None and target is not None
+                else 1.0
             )
-        except KeyError:
-            _logger.debug(
-                "Species '%s' not found in species_for_sbml during "
-                "initial value update; skipping",
-                sbml_key,
-            )
+        model.species_for_sbml[key] = _stage_seed_amount(
+            amount * factors[source_stage],
+            stages[source_stage][0].simulation_method.lower(),
+            target_method,
+            target_uses_items,
+        )
 
-    if previous_stage is not None and END_FLAG_SPECIES_NAME in species_for_sbml:
-        species_for_sbml[END_FLAG_SPECIES_NAME] = 0
 
-    # Extract model_context if available (for proper SBML unit declarations)
-    model_context = getattr(model, "model_context", None)
-
+def _build_stage_sbml(model: CompiledModelDict) -> str:
     return sbml_builder.build(
         SBMLModelData(
-            species_for_sbml=species_for_sbml,
+            species_for_sbml=model.species_for_sbml,
             parameters_for_sbml=model.parameters_for_sbml,
             reactions_for_sbml=model.reactions_for_sbml,
             events_for_sbml=model.events_for_sbml,
             assignments_for_sbml=model.assignments_for_sbml,
         ),
-        model_context=model_context,
+        model_context=model.model_context,
     )
 
 
@@ -298,18 +303,28 @@ def _merge_sample_volumes(
     return previous + [volume] * (len(merged_time) - len(previous))
 
 
+def _carry_volume_ratio(previous_volumes: list[float], incoming_volume: float) -> float:
+    """Compare the last retained row and the incoming chunk in common volume units."""
+    return previous_volumes[-1] / incoming_volume if previous_volumes else 1.0
+
+
 def _merge_stage_column(
-    previous: list[float], stage: list[float], previous_size: int, start: int, kept: int
+    previous: list[float],
+    retained: list[float],
+    previous_size: int,
+    kept: int,
+    volume_ratio: float,
 ) -> list[float]:
     """Pad a new species with zeros and carry a missing species forward."""
     prefix = previous if previous else [0.0] * previous_size
     last = previous[-1] if previous else 0.0
-    return prefix + (stage[start:] if stage else [last] * kept)
+    return prefix + (retained if retained else [last * volume_ratio] * kept)
 
 
 def __add_simulations_data(
     added_data: dict[str, list[float]],
     reformatted_data: dict[str, list[float]],
+    volume_ratio: float,
 ) -> dict[str, list[float]]:
     """Append a stage, keeping the previous sample at a shared boundary."""
     previous_time = added_data.get("Time", [])
@@ -323,10 +338,10 @@ def __add_simulations_data(
         if key == "Time"
         else _merge_stage_column(
             added_data.get(key, []),
-            reformatted_data.get(key, []),
+            reformatted_data.get(key, [])[start:],
             len(previous_time),
-            start,
             len(kept_time),
+            1.0 if key == END_FLAG_SPECIES_NAME else volume_ratio,
         )
         for key in added_data | reformatted_data
     }
@@ -344,11 +359,6 @@ def __remap_species(
     for k in data:  # noqa: PLC0206  # iterating dict keys directly
         mapped_data[k] = data[k]
 
-    dot_species_not_mapped: dict[str, float] = {}
-    for key in species_not_mapped:  # noqa: PLC0206  # iterating dict keys directly
-        dot_key = ConcreteSpeciesId.from_sbml_id(key).to_display()
-        dot_species_not_mapped[dot_key] = species_not_mapped[key]
-
     # 1st pass with sum mappings
     for group in mapping:  # noqa: PLC0206  # iterating dict keys directly
         the_mapping = mapping[group]
@@ -365,14 +375,14 @@ def __remap_species(
                         try:
                             mapping_sum = mapping_sum + data[spe][t]
                         except KeyError:
-                            mapping_sum = mapping_sum + dot_species_not_mapped[spe]
+                            mapping_sum = mapping_sum + species_not_mapped[spe]
                             try:
                                 runs_not_returned_by_basico[spe] += [
-                                    dot_species_not_mapped[spe]
+                                    species_not_mapped[spe]
                                 ]
                             except KeyError:
                                 runs_not_returned_by_basico[spe] = [
-                                    dot_species_not_mapped[spe]
+                                    species_not_mapped[spe]
                                 ]
                     this_run.append(mapping_sum)
                 for spe in runs_not_returned_by_basico:  # noqa: PLC0206

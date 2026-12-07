@@ -14,6 +14,7 @@ inductive Expr where
   | stringLit (text : String)
   | floatRatio (numerator : Int) (denominator : Nat)
   | noneLit
+  | logicalNot (value : Expr)
   | above (left right : Expr)
   | sliceTo (values stop : Expr)
   | tableItems (key value : String) (table body : Expr)
@@ -27,6 +28,7 @@ inductive Expr where
   | tableFor (name : String) (left right body : Expr)
   | singleton (value : Expr)
   | concatLists (left right : Expr)
+  | modulo (left right : Expr)
   | divide (left right : Expr)
   | multiply (left right : Expr)
   | subtractInt (left right : Expr)
@@ -34,6 +36,7 @@ inductive Expr where
   | attribute (owner : Expr) (field : String)
   | isInstance (value : Expr) (className : String)
   | invoke (name : String) (args : Expr)
+  | methodArg (owner : Expr) (name : String) (arg : Expr)
   | method (owner : Expr) (name : String)
   | equals (left right : Expr)
   | formatValue (arg : Expr)
@@ -60,6 +63,7 @@ inductive FieldInit where
   deriving FromJson, ToExpr, Inhabited
 
 inductive Stmt where
+  | copyList (name : String) (source : Expr)
   | newRecord (name qualifiedName : String) (fields : List FieldInit)
   | setAdd (owner value : Expr)
   | appendField (owner : Expr) (field : String) (value : Expr)
@@ -70,6 +74,7 @@ inductive Stmt where
   | store (table key value : Expr)
   | addTo (table key value : Expr)
   | branch (test : Expr) (yes no : Stmt)
+  | loopItems (key value : String) (table : Expr) (body : Stmt)
   | loop (name : String) (iter : Expr) (body : Stmt)
   deriving FromJson, ToExpr, Inhabited
 

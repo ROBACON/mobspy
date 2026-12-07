@@ -7,7 +7,7 @@ from itertools import product as itertools_product
 from typing import TYPE_CHECKING, Any
 
 from mobspy.constants import ALL_CHAR
-from mobspy.exceptions import CompilationError
+from mobspy.exceptions import CompilationError, ReactionError
 from mobspy.types import CompilationContext, ConcreteSpeciesId, ReactionData
 
 if TYPE_CHECKING:
@@ -42,6 +42,24 @@ def iterator_for_combinations(
         list_of_lists: List of all lists to iterate through all combinations.
     """
     yield from itertools_product(*list_of_lists)
+
+
+def _product_combinations(
+    products: list[dict[str, Any]], pools: list[list[Any]]
+) -> Generator[tuple[Any, ...], None, None]:
+    """Require one nonempty choice pool per product. A sink has no pools."""
+    if len(products) > len(pools):
+        raise ReactionError(
+            f"No concrete choices for product {products[len(pools)]['species']}."
+        )
+    if len(pools) > len(products):
+        raise ReactionError("More product pools than requested products.")
+    for index, choices in enumerate(pools):
+        if not choices:
+            raise ReactionError(
+                f"No concrete choices for product {products[index]['species']}."
+            )
+    return iterator_for_combinations(pools)
 
 
 def check_for_invalid_reactions(
@@ -391,25 +409,15 @@ def create_all_reactions(
                         base_species_order, reactant_string_list
                     )
 
-                    if reaction.order is None:
-                        product_species_species_string_combination_list = Default(
-                            order_structure,
-                            product_object_list,
-                            meta_species_in_model,
-                            ref_characteristics_to_object,
-                        )
-                    else:
-                        product_species_species_string_combination_list = (
-                            reaction.order(
-                                order_structure,
-                                product_object_list,
-                                meta_species_in_model,
-                                ref_characteristics_to_object,
-                            )
-                        )
-
-                    for product_string_list in iterator_for_combinations(
-                        product_species_species_string_combination_list
+                    order = Default if reaction.order is None else reaction.order
+                    product_pools = order(
+                        order_structure,
+                        product_object_list,
+                        meta_species_in_model,
+                        ref_characteristics_to_object,
+                    )
+                    for product_string_list in _product_combinations(
+                        product_object_list, product_pools
                     ):
                         reaction_rate_arguments = None
                         if callable(reaction.rate):

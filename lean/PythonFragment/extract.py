@@ -65,7 +65,7 @@ def comprehension(element, generators):
     return body
 
 
-def sequence_expr(node):
+def sequence_expr(node):  # noqa: PLR0911  # One translation per expression form.
     match node:
         case ast.List(elts=[value]):
             return {"singleton": {"value": expr(value)}}
@@ -83,12 +83,18 @@ def sequence_expr(node):
             return {"joinStrings": {"separator": sep, "values": expr(x)}}
         case ast.ListComp(elt=x, generators=generators):
             return comprehension(x, generators)
+        case ast.Call(
+            func=ast.Attribute(value=obj, attr=name), args=[arg], keywords=[]
+        ):
+            return {"methodArg": {"owner": expr(obj), "name": name, "arg": expr(arg)}}
         case _:
             raise unsupported(node)
 
 
 def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
     match node:
+        case ast.UnaryOp(op=ast.Not(), operand=value):
+            return {"logicalNot": {"value": expr(value)}}
         case ast.BoolOp(op=ast.And() | ast.Or() as op, values=[*prefix, last]):
             result = expr(last)
             for value in reversed(prefix):
@@ -98,6 +104,8 @@ def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
             return result
         case ast.BinOp(left=a, op=ast.Mult(), right=b):
             return {"multiply": {"left": expr(a), "right": expr(b)}}
+        case ast.BinOp(left=a, op=ast.Mod(), right=b):
+            return {"modulo": {"left": expr(a), "right": expr(b)}}
         case ast.BinOp(left=a, op=ast.Div(), right=b):
             return {"divide": {"left": expr(a), "right": expr(b)}}
         case ast.BinOp(left=a, op=ast.Sub(), right=b):
@@ -191,7 +199,7 @@ def table_expr(node):
             return numeric_expr(node)
 
 
-def object_expr(node):
+def object_expr(node):  # noqa: PLR0911  # One translation per expression form.
     match node:
         case ast.Attribute(value=obj, attr=field):
             return {"attribute": {"owner": expr(obj), "field": field}}
@@ -203,6 +211,12 @@ def object_expr(node):
             return {"isInstance": {"value": expr(x), "className": cls}}
         case ast.Call(func=ast.Name(id="str"), args=[x], keywords=[]):
             return {"formatValue": {"arg": expr(x)}}
+        case ast.Call(
+            func=ast.Name(id=name),
+            args=[ast.Starred(value=arguments)],
+            keywords=[],
+        ):
+            return {"invoke": {"name": name, "args": expr(arguments)}}
         case ast.Call(func=ast.Name(id=name), args=[first, *rest], keywords=[]) if (
             name not in {"range", "len"}
         ):
@@ -303,7 +317,7 @@ def field_init(keyword):
             raise unsupported(keyword)
 
 
-def stmt(node):  # noqa: PLR0911  # Each supported statement maps to one constructor.
+def stmt(node):  # noqa: PLR0911, PLR0912  # Each supported statement maps to one constructor.
     match node:
         case ast.Expr(
             value=ast.Call(
@@ -334,6 +348,13 @@ def stmt(node):  # noqa: PLR0911  # Each supported statement maps to one constru
             return {
                 "appendField": {"owner": expr(owner), "field": field, "value": expr(v)}
             }
+        case ast.Assign(
+            targets=[ast.Name(id=name)],
+            value=ast.Call(
+                func=ast.Attribute(value=source, attr="copy"), args=[], keywords=[]
+            ),
+        ):
+            return {"copyList": {"name": name, "source": expr(source)}}
         case ast.Assign(targets=[ast.Name(id=name)], value=e):
             return {"assign": {"name": name, "value": expr(e)}}
         case ast.Assign(
@@ -348,6 +369,22 @@ def stmt(node):  # noqa: PLR0911  # Each supported statement maps to one constru
             return {"addTo": {"table": expr(d), "key": expr(k), "value": expr(e)}}
         case ast.If(test=t, body=a, orelse=b):
             return {"branch": {"test": expr(t), "yes": block(a), "no": block(b)}}
+        case ast.For(
+            target=ast.Tuple(elts=[ast.Name(id=k), ast.Name(id=v)]),
+            iter=ast.Call(
+                func=ast.Attribute(value=t, attr="items"), args=[], keywords=[]
+            ),
+            body=body,
+            orelse=[],
+        ):
+            return {
+                "loopItems": {
+                    "key": k,
+                    "value": v,
+                    "table": expr(t),
+                    "body": block(body),
+                }
+            }
         case ast.For(target=ast.Name(id=name), iter=it, body=body, orelse=[]):
             return {"loop": {"name": name, "iter": expr(it), "body": block(body)}}
         case ast.Pass():
@@ -413,7 +450,7 @@ def record_fields(module, name):
     return fields
 
 
-def returning(nodes):
+def returning(nodes, *, checked=False):
     """Lower an exhaustive sequence of pure guarded returns to a conditional."""
     match nodes:
         case [
@@ -422,13 +459,20 @@ def returning(nodes):
                 iter=ast.Call(
                     func=ast.Name(id="enumerate"),
                     args=[values],
-                    keywords=[ast.keyword(arg="start", value=start)],
+                    keywords=keywords,
                 ),
-                body=[ast.If(test=test, body=[ast.Return(value=body)], orelse=[])],
+                body=[ast.If(test=test, body=[terminal], orelse=[])],
                 orelse=[],
             ),
             *rest,
-        ] if rest and body is not None:
+        ] if rest:
+            match keywords:
+                case []:
+                    start = ast.Constant(value=0)
+                case [ast.keyword(arg="start", value=start)]:
+                    pass
+                case _:
+                    raise unsupported(nodes[0])
             return {
                 "enumeratedReturn": {
                     "index": i,
@@ -436,25 +480,33 @@ def returning(nodes):
                     "values": expr(values),
                     "start": expr(start),
                     "test": expr(test),
-                    "body": expr(body),
-                    "fallback": returning(rest),
+                    "body": returning([terminal], checked=checked),
+                    "fallback": returning(rest, checked=checked),
                 }
             }
         case [ast.Return(value=result)] if result is not None:
-            return expr(result)
+            value = expr(result)
+            return {"pair": {"left": "noneLit", "right": value}} if checked else value
+        case [
+            ast.Raise(
+                exc=ast.Call(func=ast.Name(id=cls) as callee, args=[msg], keywords=[]),
+                cause=None,
+            )
+        ] if checked and getattr(callee, "resolved_import", False):
+            return {"pair": {"left": {"stringLit": {"text": cls}}, "right": expr(msg)}}
         case [ast.If(test=test, body=yes, orelse=[]), *rest] if rest:
             return {
                 "ite": {
                     "test": expr(test),
-                    "yes": returning(yes),
-                    "no": returning(rest),
+                    "yes": returning(yes, checked=checked),
+                    "no": returning(rest, checked=checked),
                 }
             }
         case _:
             raise ValueError("expected an exhaustive sequence of pure returns")
 
 
-def extract(module, name):
+def extract(module, name, *, checked=False):
     scope = module
     if "." in name:
         owner, name = name.split(".", 1)
@@ -462,10 +514,24 @@ def extract(module, name):
             n for n in module.body if isinstance(n, ast.ClassDef) and n.name == owner
         ]
     (fn,) = [n for n in scope.body if isinstance(n, ast.FunctionDef) and n.name == name]
-    return function(module, fn)
+    return function(module, fn, checked=checked)
 
 
-def function(module, fn, captured=()):
+def finite_generator(module, name):
+    """Observe the complete finite output of a generator delegating to one iterable."""
+    (fn,) = [
+        n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == name
+    ]
+    body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+    match body:
+        case [ast.Expr(value=ast.YieldFrom(value=source))]:
+            fn.body = [ast.Return(value=source)]
+            return function(module, fn)
+        case _:
+            raise unsupported(fn)
+
+
+def function(module, fn, captured=(), *, checked=False):
     match fn.args:
         case ast.arguments(
             posonlyargs=[],
@@ -507,16 +573,22 @@ def function(module, fn, captured=()):
             local = node.func.id
             if local in imported and local not in local_names:
                 node.func.id = imported[local]
+                node.func.resolved_import = True
     body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
-    if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
-        raise unsupported(fn)
-    statements, result = body[:-1], body[-1].value
-    if any(isinstance(n, ast.Return) for st in statements for n in ast.walk(st)):
+    if body and isinstance(body[-1], ast.Return):
+        statements, result = body[:-1], body[-1].value or ast.Constant(value=None)
+    else:
+        statements, result = body, ast.Constant(value=None)
+    if checked or any(
+        isinstance(n, ast.Return) for st in statements for n in ast.walk(st)
+    ):
         return {
             "params": params,
             "table": None,
             "body": "skip",
-            "result": returning(body),
+            "result": returning(
+                [*statements, ast.Return(value=result)], checked=checked
+            ),
         }
     table = None
     match statements:
@@ -551,7 +623,11 @@ def closure(module, name):
 
 
 if __name__ == "__main__":
-    reader = {"function": extract, "fields": record_fields, "closure": closure}[
-        sys.argv[1]
-    ]
+    reader = {
+        "function": extract,
+        "checked": lambda module, name: extract(module, name, checked=True),
+        "generator": finite_generator,
+        "fields": record_fields,
+        "closure": closure,
+    }[sys.argv[1]]
     print(json.dumps(reader(parse_module(Path(sys.argv[2])), sys.argv[3])))
