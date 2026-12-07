@@ -162,13 +162,14 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     | .dictionary d => return .integer (← d.lookup k)
     | .mapping lookup => return .identity (← lookup k)
     | _ => none
-  | .dictionaryCall name arg => do
-    return .dictionary (← f.globals.dictionaryCall name (← eval f arg))
   | .roundInt a => eval f a >>= integerConversion roundEven
   | .truncateInt a => eval f a >>= integerConversion truncateInt
   | .isStr a => do
     let v ← eval f a
     return .boolean (match v with | .string _ => true | _ => false)
+  | .inStringSet key members => do
+    let name ← eval f key >>= textOf f
+    return .boolean (members.contains name)
   | .contains table key => do
     let .mapping lookup ← eval f table | none
     let .string k ← eval f key | none

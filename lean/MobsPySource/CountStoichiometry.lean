@@ -126,4 +126,10 @@ theorem count_stoichiometry_correct [DecidableEq K] (xs : List (Entry K)) :
     runDict implementation [.list (xs.map Entry.value)] = some (expected xs) := by
   simp [runDict, count_dictionary_correct]
 
+/-- Global call binding used by Python functions importing the verified counter. -/
+def callCounter (name : String) (args : List (Value String)) : Option (Value String) :=
+  if name = "mobspy.dsl.species_utils.count_stoichiometry" then
+    (runDictionary implementation args).map Value.dictionary
+  else none
+
 end MobsPySource.CountStoichiometry

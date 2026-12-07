@@ -1,5 +1,5 @@
 import MobsPySource.CountStoichiometry
-import MobsPySource.StageTransfer
+import MobsPySource.StageSeed
 import MobsPySource.ReactionFiring
 import MobsPySource.ConstructReaction
 import MobsPySource.MassActionRates

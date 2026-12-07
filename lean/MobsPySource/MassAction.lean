@@ -12,8 +12,7 @@ def renderer : Function :=
 private def globals : Globals String where
   fromText := some
   toText := some
-  dictionaryCall name arg := if name = "mobspy.dsl.species_utils.count_stoichiometry" then
-    runDictionary CountStoichiometry.implementation [arg] else none
+  functionCall := callCounter
 
 def render (xs : List String) (c : String) (count : Bool) :=
   (call renderer [.list (xs.map Value.string), .string c, .boolean count] globals).map Prod.fst
@@ -70,15 +69,16 @@ theorem render_correct (xs : List String) (c : String) (count : Bool) :
   let n := if count then xs.length else 1
   let ready := collected.bind "volume_factors" (.integer n)
   let getCounts := Stmt.assign "counts"
-    (.dictionaryCall "mobspy.dsl.species_utils.count_stoichiometry" (.var "reactants"))
+    (.invoke "mobspy.dsl.species_utils.count_stoichiometry" (.singleton (.var "reactants")))
   have readXs : start.locals "reactants" = some (.list (xs.map Value.string)) := rfl
-  have countCall : start.globals.dictionaryCall "mobspy.dsl.species_utils.count_stoichiometry"
-      (.list (xs.map Value.string)) = some (table xs) := by
-    change runDictionary CountStoichiometry.implementation _ = _
+  have unbound : start.locals "mobspy.dsl.species_utils.count_stoichiometry" = none := rfl
+  have countCall : start.globals.functionCall "mobspy.dsl.species_utils.count_stoichiometry"
+      [.list (xs.map Value.string)] = some (.dictionary (table xs)) := by
+    change (runDictionary CountStoichiometry.implementation _).map Value.dictionary = _
     simpa [entries, List.map_map, Function.comp_def, Entry.value, table, keys] using
-      count_dictionary_correct (entries xs)
+      congrArg (Option.map Value.dictionary) (count_dictionary_correct (entries xs))
   have first : exec getCounts start = some counted := by
-    simp [exec, eval, getCounts, readXs, countCall, counted]
+    simp [exec, eval, getCounts, readXs, unbound, countCall, counted]
   let collect := Stmt.assign "factors" (.flatFor "name" (.var "counts") copiesBody)
   have second : exec collect counted = some collected := by
     simp [collect, exec, comprehension xs counted rfl, collected]

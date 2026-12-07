@@ -92,6 +92,12 @@ SimulationMethod = Literal[
     "lsoda",
 ]
 
+
+def is_discrete_method(method: str) -> bool:
+    """Whether a normalized method name selects a discrete particle solver."""
+    return method in {"stochastic", "directmethod", "tauleap"}
+
+
 # --- Simulation backend protocol ---
 
 

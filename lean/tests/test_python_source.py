@@ -21,6 +21,12 @@ RUNNER = Path("mobspy/sbml/runner.py")
     ("target", "original", "mutation", "proof"),
     [
         (
+            TYPES,
+            'method in {"stochastic", "directmethod", "tauleap"}',
+            'method in {"stochastic", "directmethod"}',
+            "StageSeed",
+        ),
+        (
             CONVERSION,
             "[c * v for c, v in zip(concentrations, volumes, strict=True)]",
             "[c * c for c, v in zip(concentrations, volumes, strict=True)]",
@@ -82,6 +88,7 @@ RUNNER = Path("mobspy/sbml/runner.py")
         ),
     ],
     ids=[
+        "omit-tauleap-at-transfer",
         "ignore-sample-volume",
         "lose-previous-time-zero",
         "omit-parameter-registration",

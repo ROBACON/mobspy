@@ -28,6 +28,8 @@ Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and
 
 [SampleVolumes](../MobsPySource/SampleVolumes.lean) uses a list comprehension over two lists with `zip(..., strict=True)`. The interpreter binds both elements for each pair and rejects inputs with unequal lengths. The comprehension body here is pure.
 
+[StageSeed](../MobsPySource/StageSeed.lean) checks a string against a set literal of strings. For built-in strings this membership test depends only on equality with a literal member.
+
 Import the new proof in [MobsPySource.lean](../MobsPySource.lean). If it reads another Python file, register that file as an `input_file` in [lakefile.toml](../lakefile.toml) and include it in the `needs` of `MobsPySource`. This makes a source edit recheck the proof on the next `lake build MobsPySource`.
 
 ## Extending the language

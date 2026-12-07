@@ -98,6 +98,7 @@ from mobspy.types import (
     SimulationEventData,
     SimulationMethod,
     SpeciesArg,
+    is_discrete_method,
 )
 from mobspy.units.handler import (
     extract_length_dimension as uh_extract_length_dimension,
@@ -263,8 +264,7 @@ class Simulation(
 
     def _validate_discrete_stoichiometry(self, method_lower: str) -> None:
         """Reject fractional stoichiometry for discrete stochastic methods."""
-        discrete_methods = {"stochastic", "directmethod", "tauleap"}
-        if method_lower not in discrete_methods or self._reactions_for_sbml is None:
+        if not is_discrete_method(method_lower) or self._reactions_for_sbml is None:
             return
 
         for reaction_name, reaction in self._reactions_for_sbml.items():

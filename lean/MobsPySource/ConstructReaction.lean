@@ -13,8 +13,7 @@ def constructor : Function :=
 private def fields : List String := pythonDataclassFields% "../../mobspy/types.py" "ReactionData"
 
 private def globals : Globals String where
-  dictionaryCall name arg := if name = "mobspy.dsl.species_utils.count_stoichiometry" then
-    runDictionary CountStoichiometry.implementation [arg] else none
+  functionCall := callCounter
   recordFields name := if name = "mobspy.types.ReactionData" then some fields else none
 
 /-- Group the input rows by species, in order of first occurrence. -/
@@ -72,19 +71,21 @@ theorem construct_correct (rs ps : SideInput) (rate : String) :
     (localsP _ (by decide)).trans ((localsR _ (by decide)).trans rfl)
   let callee := "mobspy.dsl.species_utils.count_stoichiometry"
   let countReactants := Stmt.assign "reactant_count_dict"
-    (.dictionaryCall callee (.var "reactant_species_string_list"))
+    (.invoke callee (.singleton (.var "reactant_species_string_list")))
   let countProducts := Stmt.assign "product_count_dict"
-    (.dictionaryCall callee (.var "product_species_string_list"))
+    (.invoke callee (.singleton (.var "product_species_string_list")))
   have ranReactantCount : exec countReactants allocated = some withReactants := by
     have readArg : allocated.locals "reactant_species_string_list" = some (argument rs) := rfl
-    have reactantCall : allocated.globals.dictionaryCall callee (argument rs) = some (counted rs) :=
-      count_dictionary_correct rs
-    simp [countReactants, exec, eval, readArg, reactantCall, withReactants]
+    have unbound : allocated.locals callee = none := rfl
+    have reactantCall : allocated.globals.functionCall callee [argument rs] = some (.dictionary (counted rs)) :=
+      congrArg (Option.map Value.dictionary) (count_dictionary_correct rs)
+    simp [countReactants, exec, eval, readArg, unbound, reactantCall, withReactants]
   have ranProductCount : exec countProducts withReactants = some ready := by
     have readArg : withReactants.locals "product_species_string_list" = some (argument ps) := rfl
-    have productCall : withReactants.globals.dictionaryCall callee (argument ps) = some (counted ps) :=
-      count_dictionary_correct ps
-    simp [countProducts, exec, eval, readArg, productCall, ready]
+    have unbound : withReactants.locals callee = none := rfl
+    have productCall : withReactants.globals.functionCall callee [argument ps] = some (.dictionary (counted ps)) :=
+      congrArg (Option.map Value.dictionary) (count_dictionary_correct ps)
+    simp [countProducts, exec, eval, readArg, unbound, productCall, ready]
   have executed : exec constructor.body start = some last := by
     change exec (.seq countReactants (.seq countProducts (.seq (appendRows "key" "reactant_count_dict" "to_return" "reactants")
       (appendRows "key" "product_count_dict" "to_return" "products")))) allocated = some last

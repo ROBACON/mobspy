@@ -39,7 +39,6 @@ structure Globals (K : Type) where
   fromText : String → Option K := fun _ => none
   toText : K → Option String := fun _ => none
   functionCall : String → List (Value K) → Option (Value K) := fun _ _ => none
-  dictionaryCall : String → Value K → Option (Dictionary K) := fun _ _ => none
   recordFields : String → Option (List String) := fun _ => none
 
 structure RecordValue (K : Type) where

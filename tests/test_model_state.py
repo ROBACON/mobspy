@@ -414,6 +414,9 @@ def test_replacing_an_end_condition_invalidates_compilation():
         ("stochastic", "stochastic", 15, 15),
         ("directmethod", "directmethod", 15, 15),
         ("deterministic", "stochastic", 14.75, 14),
+        ("deterministic", "tauleap", 14.75, 14),
+        ("stochastic", "tauleap", 15, 15),
+        ("tauleap", "directmethod", 15, 15),
     ],
 )
 def test_stage_transfer_recovers_discrete_counts(

@@ -215,6 +215,14 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             func=ast.Name(id="isinstance"), args=[x, ast.Name(id="str")], keywords=[]
         ):
             return {"isStr": {"arg": expr(x)}}
+        case ast.Compare(
+            left=k, ops=[ast.In()], comparators=[ast.Set(elts=members)]
+        ) if all(
+            isinstance(m, ast.Constant) and isinstance(m.value, str) for m in members
+        ):
+            return {
+                "inStringSet": {"key": expr(k), "members": [m.value for m in members]}
+            }
         case ast.Compare(left=k, ops=[ast.In()], comparators=[d]):
             return {"contains": {"table": expr(d), "key": expr(k)}}
         case ast.Compare(left=k, ops=[ast.NotIn()], comparators=[d]):
@@ -238,8 +246,6 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             return {"last": {"values": expr(a)}}
         case ast.Subscript(value=table, slice=key):
             return {"lookup": {"table": expr(table), "key": expr(key)}}
-        case ast.Call(func=ast.Name(id=name), args=[arg], keywords=[]) if "." in name:
-            return {"dictionaryCall": {"qualifiedName": name, "arg": expr(arg)}}
         case ast.IfExp(test=t, body=a, orelse=b):
             return {"ite": {"test": expr(t), "yes": expr(a), "no": expr(b)}}
         case ast.JoinedStr(values=parts):

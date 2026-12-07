@@ -21,6 +21,7 @@ from mobspy.types import (
     RunSettings,
     SampledTimeSeries,
     SBMLModelData,
+    is_discrete_method,
 )
 from mobspy.units.transfer import amount_factor, normalize_time_series
 
@@ -218,6 +219,15 @@ def _discrete_item_count(value: float, recover_integer: bool) -> int:
     return round(value) if recover_integer else int(value)
 
 
+def _stage_seed_amount(
+    value: float, source_method: str, target_method: str, target_uses_items: bool
+) -> float:
+    """Choose the seed in target substance units after the stage transfer."""
+    if target_uses_items and is_discrete_method(target_method):
+        return _discrete_item_count(value, is_discrete_method(source_method))
+    return value
+
+
 def __sbml_new_initial_values(
     data: dict[str, list[float]],
     model: CompiledModelDict,
@@ -243,11 +253,6 @@ def __sbml_new_initial_values(
     target_uses_items = (
         model.model_context is None or model.model_context.substance_unit is None
     )
-    recover_integer = target_uses_items and previous_method in {
-        "stochastic",
-        "directmethod",
-        "tauleap",
-    }
     for key in data:
         if key == "Time":
             continue
@@ -261,14 +266,9 @@ def __sbml_new_initial_values(
             final_val = list(data[key])[-1] * _vol
             if source_model_context is not None and model.model_context is not None:
                 final_val *= amount_factor(source_model_context, model.model_context)
-            if target_uses_items and target_method in {"stochastic", "directmethod"}:
-                # A discrete item count can return just below its integer after
-                # converting back from concentration.
-                species_for_sbml[sbml_key] = _discrete_item_count(
-                    final_val, recover_integer
-                )
-            else:
-                species_for_sbml[sbml_key] = final_val
+            species_for_sbml[sbml_key] = _stage_seed_amount(
+                final_val, previous_method, target_method, target_uses_items
+            )
         except KeyError:
             _logger.debug(
                 "Species '%s' not found in species_for_sbml during "
