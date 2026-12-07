@@ -7,6 +7,8 @@ consists of everything exported from `mobspy.__init__` (listed in `__all__`).
 
 ## [Unreleased]
 
+- Fixed reproducibility of composed stochastic simulations with a seed per repetition. Child stages retain explicit seed overrides. Explicit zero seeds now raise an error because COPASI uses zero for automatic seeding.
+
 ## [3.0.1] - 2026-12-07
 
 - Fixed unit and volume handling in stochastic rate expressions, event assignments, and parameter sweeps.

@@ -104,6 +104,12 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .integer i ← eval f start | none
     runEnumerated index value (fun row => eval row test) (fun row => eval row body)
       (fun row => eval row fallback) xs i f
+  | .emptyTable => return .table []
+  | .tableField previous key value => do
+    let .table entries ← eval f previous | none
+    let k ← f.globals.fromText key
+    guard (!(entries.map Prod.fst).contains k)
+    return .table (entries ++ [(k, ← eval f value)])
   | .emptyList => return .list []
   | .add a b => do
     let x ← eval f a

@@ -15,6 +15,7 @@ from pint import Quantity
 
 import mobspy.units.handler as uh
 from mobspy.exceptions import ParameterError
+from mobspy.params.seeds import validate_seeds
 from mobspy.units.registry import u
 
 
@@ -56,20 +57,9 @@ def name_output_file(params: dict[str, Any]) -> None:
 
 
 def check_stochastic_repetitions_seeds(params: dict[str, Any]) -> None:
-    """
-    The list of seeds must be equal to the number of repetitions specified
-
-    """
-    if "seeds" in params and params["seeds"] is not None:
-        try:
-            if params["repetitions"] != len(params["seeds"]):
-                raise ParameterError(
-                    f"Seeds must be equal to the number of repetitions: "
-                    f"got {len(params['seeds'])} seeds but "
-                    f"{params['repetitions']} repetitions"
-                )
-        except TypeError as e:
-            raise ParameterError("Parameter seeds must be a list") from e
+    """Check the seed list and normalize integral scalars for the solver."""
+    if params.get("seeds") is not None:
+        params["seeds"] = validate_seeds(params["seeds"], params["repetitions"])
 
 
 def convert_parameters_for_COPASI(  # noqa: N802  # legacy DSL method name

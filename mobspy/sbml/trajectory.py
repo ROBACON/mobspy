@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from mobspy.exceptions import SimulationError
 from mobspy.lazy_import import LazyImporter
+from mobspy.params.seeds import solver_seed_options
 from mobspy.types import RunSettings
 
 if TYPE_CHECKING:
@@ -36,8 +37,7 @@ def _options(
         "a_tol": params.a_tol,
         "output_event": params.output_event,
     }
-    if params.seeds is not None:
-        options.update(use_seed=True, seed=params.seeds[index])
+    options.update(solver_seed_options(params.seeds, index))
     if params.step_size is not None:
         options.update(
             automatic=False, step_number=max(1, int(duration / params.step_size))

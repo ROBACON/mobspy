@@ -8,11 +8,12 @@ from typing import Any as TypingAny
 
 from pint import Quantity
 
-from mobspy.exceptions import SimulationError
+from mobspy.exceptions import ParameterError, SimulationError
 from mobspy.model_generation import ModelGenerationMixin
 from mobspy.params.parameter_reader import (
     manually_process_each_parameter as pr_manually_process_each_parameter,
 )
+from mobspy.params.seeds import stage_seeds, validate_seeds
 from mobspy.plotting import PlottingMixin
 from mobspy.results.io import save_results
 from mobspy.results.processing import process_results
@@ -103,6 +104,18 @@ class SimulationComposition(ModelGenerationMixin, PlottingMixin):
             )
         self.results: SimulationResults | dict[str, TypingAny] = {}
         self.fres = {}
+        # A configured subcomposition keeps its local stage numbering when it
+        # is concatenated with another chain. Child stage overrides stay live.
+        self._inherited_seed_sources: list[tuple[list[int], int] | None] = [
+            source
+            for part in (S1, S2)
+            for source in (
+                part._seed_sources()
+                if isinstance(part, SimulationComposition)
+                else [None]
+            )
+        ]
+        self.seeds: list[int] | None = None
         self.base_sim = self.list_of_simulations[0]
         self._plan = None
         self.sbml_data_list = []
@@ -120,6 +133,8 @@ class SimulationComposition(ModelGenerationMixin, PlottingMixin):
             "list_of_simulations",
             "results",
             "base_sim",
+            "seeds",
+            "_inherited_seed_sources",
             "fres",
             "_plan",
             "sbml_data_list",
@@ -202,19 +217,52 @@ class SimulationComposition(ModelGenerationMixin, PlottingMixin):
     def _list_of_models(self) -> list[CompiledModel]:
         return [model for sim in self for model in sim._list_of_models]
 
+    def _seed_sources(self) -> list[tuple[list[int], int] | None]:
+        if self.seeds is None:
+            return self._inherited_seed_sources
+        return [
+            source if source is not None else (self.seeds, stage)
+            for stage, source in enumerate(self._inherited_seed_sources)
+        ]
+
     @property
     def _list_of_parameters(self) -> list[TypingAny]:
         return [sim._runtime_parameters for sim in self]
+
+    def _parameters_with_seeds(self) -> list[TypingAny]:
+        parameters = self._list_of_parameters
+        repetitions = parameters[0]["repetitions"]
+        for index, source in enumerate(self._seed_sources()):
+            params = parameters[index]
+            override = params.get("seeds")
+            if override is not None and len(override) != repetitions:
+                raise ParameterError(
+                    f"Stage seed count {len(override)} does not match the "
+                    f"composition's number of repetitions ({repetitions})"
+                )
+            if source is not None:
+                roots, stage = source
+                roots = validate_seeds(roots, repetitions)
+                parameters[index] = {
+                    **params,
+                    "seeds": stage_seeds(roots, override, stage),
+                }
+        return parameters
 
     @property
     def plot_parameters(self) -> dict[str, TypingAny]:
         return self._plot_parameters
 
     def _assemble_multi_simulation_structure(self) -> None:
+        self._prepare_execution()
+
+    def _prepare_execution(self) -> list[TypingAny]:
+        """Build the plan and return the effective parameters for result metadata."""
         self._check_all_sims_compilation()
         self._compile_multi_simulation()
+        parameters = self._parameters_with_seeds()
         self._plan = build_execution_plan(
-            [sim.compiled_model for sim in self], self._list_of_parameters
+            [sim.compiled_model for sim in self], parameters
         )
         self.sbml_data_list = [
             [
@@ -224,6 +272,7 @@ class SimulationComposition(ModelGenerationMixin, PlottingMixin):
             for chain in self._plan.models
         ]
         self._parameter_list_of_dic = list(self._plan.parameter_values)
+        return parameters
 
     def compile(self, verbose: bool = True) -> str | None:
         """Compile each child and build an owned execution plan."""
@@ -315,13 +364,13 @@ class SimulationComposition(ModelGenerationMixin, PlottingMixin):
             plot_type=plot_type,
         )
 
-        self._assemble_multi_simulation_structure()
+        stage_parameters = self._prepare_execution()
         if self._plan is None:
             raise SimulationError("Composition has no execution plan")
         jobs = self.base_sim.set_job_number(self.base_sim._runtime_parameters)
         raw_results = self._backend.run(self._plan, jobs=jobs)
         self.results, self.fres = process_results(
-            raw_results, self._plan, self._list_of_parameters
+            raw_results, self._plan, stage_parameters
         )
         parameters = self.base_sim._runtime_parameters
         for name in ("unit_x", "unit_y", "output_concentration"):

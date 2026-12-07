@@ -24,6 +24,8 @@ inductive Expr where
   | enumeratedTable (index key : String) (values body : Expr)
   | enumeratedReturn (index value : String) (values start test body fallback : Expr)
   | emptyList
+  | emptyTable
+  | tableField (previous : Expr) (key : String) (value : Expr)
   | add (left right : Expr)
   | first (values : Expr)
   | last (values : Expr)

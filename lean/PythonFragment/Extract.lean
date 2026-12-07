@@ -17,6 +17,11 @@ private def readSource (mode path name : String) : TermElabM Json := do
   unless proc.exitCode == 0 do throwError "Python extraction failed: {proc.stderr}"
   Lean.ofExcept (Json.parse proc.stdout)
 
+/-- Read a module-level integer literal used by an extracted function. -/
+elab "pythonIntFromFile% " path:str name:str : term => do
+  let json ← readSource "integerConstant" path.getString name.getString
+  return toExpr (← Lean.ofExcept (fromJson? (α := Int) json))
+
 elab "pythonFromFile% " path:str name:str : term => do
   let json ← readSource "function" path.getString name.getString
   return toExpr (← Lean.ofExcept (fromJson? (α := Function) json))

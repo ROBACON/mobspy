@@ -153,8 +153,27 @@ def formatted_string(parts):
     return {"joinStrings": {"separator": "", "values": values}}
 
 
-def table_expr(node):
+def table_expr(node):  # noqa: PLR0911  # One translation per supported table expression.
     match node:
+        case ast.Dict(keys=keys, values=values):
+            table = "emptyTable"
+            seen = set()
+            for key, value in zip(keys, values, strict=True):
+                if (
+                    not isinstance(key, ast.Constant)
+                    or not isinstance(key.value, str)
+                    or key.value in seen
+                ):
+                    raise unsupported(node)
+                seen.add(key.value)
+                table = {
+                    "tableField": {
+                        "previous": table,
+                        "key": key.value,
+                        "value": expr(value),
+                    }
+                }
+            return table
         case ast.BinOp(
             left=ast.Call(func=ast.Name(id="set"), args=[items], keywords=[]),
             op=ast.Sub(),
@@ -490,6 +509,21 @@ def imports(module):
     }
 
 
+def integer_constant(module, name):
+    """Read a module-level integer literal by name."""
+    (value,) = [
+        node.value
+        for node in module.body
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == name
+    ]
+    if isinstance(value, ast.Constant) and type(value.value) is int:
+        return value.value
+    raise unsupported(value)
+
+
 def record_fields(module, name):
     """Read the fields of a plain dataclass with a generated initializer."""
     (cls,) = [n for n in module.body if isinstance(n, ast.ClassDef) and n.name == name]
@@ -769,6 +803,7 @@ def generator_steps(module, name):
 if __name__ == "__main__":
     reader = {
         "function": extract,
+        "integerConstant": integer_constant,
         "checked": lambda module, name: extract(module, name, checked=True),
         "generator": finite_generator,
         "generatorSteps": generator_steps,

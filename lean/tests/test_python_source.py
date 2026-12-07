@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 LEAN = Path(__file__).resolve().parents[1]
+SEEDS = Path("mobspy/params/seeds.py")
 COUNTER = Path("mobspy/dsl/species_utils.py")
 ORDER_OPERATORS = Path("mobspy/dsl/order_operators.py")
 EXPANSION = Path("mobspy/compiler/expansion.py")
@@ -210,6 +211,8 @@ def test_extracted_python_files_are_tracked_by_lake():
             "int(value) if recover_integer",
             "StageTransfer",
         ),
+        (SEEDS, "stage * _STAGE_STRIDE", "0 * _STAGE_STRIDE", "RandomSeeds"),
+        (SEEDS, '"seed": seeds[index]', '"seed": seeds[0]', "RandomSeeds"),
     ],
     ids=[
         "advance-twice-before-yield",
@@ -241,6 +244,8 @@ def test_extracted_python_files_are_tracked_by_lake():
         "lose-repeated-reactant",
         "products-written-to-reactants",
         "truncate-discrete-stage-count",
+        "replay-root-at-every-stage",
+        "always-seed-first-repetition",
     ],
 )
 def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof):

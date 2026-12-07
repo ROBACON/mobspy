@@ -51,6 +51,11 @@ path = "../mobspy/dsl/species_utils.py"
 text = true
 
 [[input_file]]
+name = "randomSeeds"
+path = "../mobspy/params/seeds.py"
+text = true
+
+[[input_file]]
 name = "trajectory"
 path = "../mobspy/sbml/trajectory.py"
 text = true
@@ -126,4 +131,4 @@ needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
-needs = ["orderOperators", "speciesUtils", "sbmlRunner", "trajectory", "expansion", "speciesStrings", "compiler", "unitParameters", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion", "eventFunctions", "logicOperators"]
+needs = ["randomSeeds", "orderOperators", "speciesUtils", "sbmlRunner", "trajectory", "expansion", "speciesStrings", "compiler", "unitParameters", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion", "eventFunctions", "logicOperators"]
