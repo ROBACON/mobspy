@@ -32,7 +32,7 @@ private copy into model units. The supplied quantities remain in `S.parameters`.
 | `output_file` | `None` | Optional result filename |
 | `level` | `2` | Logging level: 0 errors, 1 warnings, 2 information, 3 debug |
 
-### Reproducing a composed stochastic simulation
+## Reproducing a composed stochastic simulation
 
 `chain.run(repetitions=2, seeds=[17, 18])` seeds both repetitions throughout
 the chain. The first stage uses 17 and 18. Later stages derive a deterministic
