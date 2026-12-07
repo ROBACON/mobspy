@@ -8,6 +8,7 @@ and compose_sbml() capabilities to the Simulation class.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from random import randint as rd_randint
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +22,8 @@ from mobspy.types import (
     SBMLModelData,
     SpeciesDict,
 )
+from mobspy.units.export import export_units
+from mobspy.units.model_context import ModelUnitContext
 
 if TYPE_CHECKING:
     from mobspy.types import (
@@ -34,24 +37,51 @@ if TYPE_CHECKING:
 _logger = get_logger(__name__)
 
 
-def _antimony_species_block(sbml_data: SBMLModelDict) -> str:
-    """Format species declarations for Antimony."""
-    result = ""
-    if sbml_data.species_for_sbml:
-        for species_name, species_count in sbml_data.species_for_sbml.items():
-            result += f"    {species_name} = {species_count} dimensionless\n"
-    return result
+def _antimony_units(sbml_data: SBMLModelDict) -> tuple[str, dict[str, str]]:
+    definitions = export_units(sbml_data.model_context or ModelUnitContext())
+    # Antimony shares a namespace between unit definitions and model symbols.
+    symbols = set(sbml_data.species_for_sbml) | set(sbml_data.parameters_for_sbml)
+    symbols.update(sbml_data.reactions_for_sbml)
+    symbols.update(sbml_data.events_for_sbml)
+    aliases = {}
+    declarations = []
+    for unit in definitions:
+        name = unit.antimony_id
+        declaration = unit
+        if name == unit.sbml_id and name in symbols:
+            while name in symbols:
+                name = "_" + name
+            declaration = replace(unit, antimony_id=name)
+        aliases[unit.sbml_id] = name
+        declarations.append(declaration.antimony())
+        symbols.add(name)
+    return "".join(declarations) + "    unit extent = substance\n", aliases
 
 
-def _antimony_parameters_block(sbml_data: SBMLModelDict) -> str:
-    """Format parameter declarations for Antimony."""
-    result = ""
-    if sbml_data.parameters_for_sbml:
-        for parameter_name, parameter_value in sbml_data.parameters_for_sbml.items():
-            if parameter_name == "volume":
-                continue
-            result += f"    {parameter_name} = {parameter_value[0]} dimensionless\n"
-    return result
+def _antimony_species_block(sbml_data: SBMLModelDict, units: dict[str, str]) -> str:
+    """Initialize each species by amount in the compiled compartment."""
+    parameters = sbml_data.parameters_for_sbml
+    size, unit = parameters.get("volume", parameters.get("_vol", (1, "dimensionless")))
+    lines = [f"    compartment c1 = {size}\n", f"    c1 has {units.get(unit, unit)}\n"]
+    for name, amount in sbml_data.species_for_sbml.items():
+        lines.append(f"    species {name} in c1\n")
+        lines.append(f"    {name} = {amount} / c1\n")
+    return "".join(lines)
+
+
+def _antimony_parameter(
+    name: str, magnitude: float, unit: str, aliases: dict[str, str]
+) -> str:
+    label = aliases.get(unit, unit)
+    return f"    {name} = {magnitude} {label}\n"
+
+
+def _antimony_parameters_block(sbml_data: SBMLModelDict, units: dict[str, str]) -> str:
+    return "".join(
+        _antimony_parameter(name, value, unit, units)
+        for name, (value, unit) in sbml_data.parameters_for_sbml.items()
+        if name != "volume"
+    )
 
 
 def _antimony_assignments_block(sbml_data: SBMLModelDict) -> str:
@@ -63,55 +93,40 @@ def _antimony_assignments_block(sbml_data: SBMLModelDict) -> str:
     return result
 
 
+def _antimony_side(terms: list[tuple[float | int, str]]) -> str:
+    return " + ".join(f"{coefficient} {species}" for coefficient, species in terms)
+
+
+def _antimony_equation(reaction: ReactionData) -> str:
+    reactants = _antimony_side(reaction.reactants)
+    products = _antimony_side(reaction.products)
+    return f"{reactants} => {products}"
+
+
 def _antimony_reactions_block(sbml_data: SBMLModelDict) -> str:
     """Format reactions for Antimony."""
-    result = ""
-    for reaction_name, reaction_data in sbml_data.reactions_for_sbml.items():
-        if "phantom" in reaction_name:
-            continue
+    return "".join(
+        f"    {name}: {_antimony_equation(reaction)}; {reaction.kinetics}\n"
+        for name, reaction in sbml_data.reactions_for_sbml.items()
+    )
 
-        result += f"    {reaction_name}: "
 
-        for i, r in enumerate(reaction_data.reactants):
-            if i == 0 and r[0] > 1:
-                result += f"{r[0]}*{r[1]}"
-            elif i == 0:
-                result += f"{r[1]}"
-            elif r[0] > 1:
-                result += f" + {r[0]} {r[1]}"
-            else:
-                result += f" + {r[1]}"
-
-        result += " -> "
-
-        for i, p in enumerate(reaction_data.products):
-            if i == 0 and p[0] > 1:
-                result += f" {p[0]} {p[1]}"
-            elif i == 0:
-                result += f" {p[1]}"
-            elif p[0] > 1:
-                result += f" + {p[0]}*{p[1]}"
-            else:
-                result += f" + {p[1]}"
-
-        result += f"; {reaction_data.kinetics}\n"
-    return result
+def _antimony_event(name: str, event: EventData) -> str:
+    assignments = ", ".join(
+        f"{target} = ({value})" for target, value in event.assignments
+    )
+    return (
+        f"    {name}: at ({event.delay}) after ({event.trigger}), "
+        f"t0=false, persistent=false, fromTrigger=false: {assignments}\n"
+    )
 
 
 def _antimony_events_block(sbml_data: SBMLModelDict) -> str:
-    """Format events for Antimony."""
-    result = ""
-    if sbml_data.events_for_sbml:
-        for event_name, event_data in sbml_data.events_for_sbml.items():
-            if event_data.trigger == "true":
-                result += f"    {event_name}: at(time > {event_data.delay}): "
-            else:
-                result += f"    {event_name}: at({event_data.trigger}): "
-
-            for asg in event_data.assignments:
-                result += f" {asg[0]}={asg[1]},"
-            result = result[:-1] + "\n"
-    return result
+    """Preserve the trigger, delay and execution-time assignments of each SBML event."""
+    return "".join(
+        _antimony_event(name, event)
+        for name, event in sbml_data.events_for_sbml.items()
+    )
 
 
 def _compose_reactions(
@@ -121,16 +136,18 @@ def _compose_reactions(
     current_sbml_reaction: dict[str, ReactionData],
 ) -> None:
     """Gate each reaction's kinetics by the flag species for simulation *i*."""
-    for reaction_key, reaction in current_sbml_reaction.items():
-        if "phantom" in reaction_key:
-            continue
+    for reaction in current_sbml_reaction.values():
         new_reaction = ReactionData(
             reactants=reaction.reactants,
             products=reaction.products,
-            kinetics="("
-            + re.sub(r"\bvolume\b", f"_vol{i}", reaction.kinetics)
-            + ") * "
-            + str(flag_species_name),
+            kinetics="0"
+            if reaction.kinetics == "0"
+            else (
+                "("
+                + re.sub(r"\bvolume\b", f"_vol{i}", reaction.kinetics)
+                + ") * "
+                + flag_species_name
+            ),
         )
         reaction_number = len(new_sbml_file.reactions_for_sbml)
         new_sbml_file.reactions_for_sbml["reaction_" + str(reaction_number)] = (
@@ -211,8 +228,10 @@ def generate_antimony_strings(
             else:
                 antimony_model = f"model {model_name} \n"
 
-            antimony_model += _antimony_species_block(sbml_data)
-            antimony_model += _antimony_parameters_block(sbml_data)
+            declarations, units = _antimony_units(sbml_data)
+            antimony_model += declarations
+            antimony_model += _antimony_species_block(sbml_data, units)
+            antimony_model += _antimony_parameters_block(sbml_data, units)
             antimony_model += _antimony_assignments_block(sbml_data)
             antimony_model += _antimony_reactions_block(sbml_data)
             antimony_model += _antimony_events_block(sbml_data)
@@ -485,6 +504,7 @@ class ModelGenerationMixin:
                     SBMLModelData(
                         species_for_sbml=dict(sim_sbml.species_for_sbml),
                         parameters_for_sbml=parameters,
+                        model_context=sim_sbml.model_context,
                         reactions_for_sbml=reactions,
                         events_for_sbml=dict(sim_sbml.events_for_sbml),
                         assignments_for_sbml=dict(sim_sbml.assignments_for_sbml),

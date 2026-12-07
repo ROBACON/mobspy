@@ -21,6 +21,14 @@ def build_execution_plan(
     models: Sequence[ConcreteModel], parameters: Sequence[dict[str, Any]]
 ) -> ExecutionPlan:
     """Expand shared parameters into independent compiled model variants."""
+    names, options = _sweep_options(models)
+    stages, settings = _plan_stages(models, parameters)
+    return _expand_plan(names, options, stages, settings)
+
+
+def _sweep_options(
+    models: Sequence[ConcreteModel],
+) -> tuple[list[str], dict[str, list[int | float]]]:
     values: dict[str, list[int | float]] = {}
     for model in models:
         for name, info in model.parameters_used.items():
@@ -33,29 +41,49 @@ def build_execution_plan(
                     f"Shared parameter {name!r} has different values across stages"
                 )
             values[name] = list(options)
-    names = sorted(values)
-    selections = tuple(product(*(range(len(values[name])) for name in names)))
-    combinations = tuple(
-        {name: values[name][index] for name, index in zip(names, selected, strict=True)}
-        for selected in selections
-    )
-    chains = tuple(
-        tuple(
-            _with_parameters(
-                model,
-                dict(zip(names, selected, strict=True)),
-                params.get("rate_type")
-                or params.get("simulation_method", "deterministic"),
-            )
-            for model, params in zip(models, parameters, strict=True)
+    return sorted(values), values
+
+
+def _plan_stages(
+    models: Sequence[ConcreteModel], parameters: Sequence[dict[str, Any]]
+) -> tuple[list[tuple[ConcreteModel, str]], tuple[RunSettings, ...]]:
+    stages = [
+        (
+            model,
+            params.get("rate_type") or params.get("simulation_method", "deterministic"),
         )
-        for selected in selections
-    )
+        for model, params in zip(models, parameters, strict=True)
+    ]
+    settings = tuple(RunSettings.from_parameters(p) for p in parameters)
+    return stages, settings
+
+
+def _expand_plan(
+    names: list[str],
+    options: dict[str, list[int | float]],
+    stages: list[tuple[ConcreteModel, str]],
+    settings: tuple[RunSettings, ...],
+) -> ExecutionPlan:
+    axes = [range(len(options[name])) for name in names]
+    runs = [
+        _plan_run(stages, dict(zip(names, indices, strict=True)), options)
+        for indices in product(*axes)
+    ]
     return ExecutionPlan(
-        models=chains,
-        settings=tuple(RunSettings.from_parameters(p) for p in parameters),
-        parameter_values=combinations,
+        models=tuple(chain for chain, _ in runs),
+        settings=settings,
+        parameter_values=tuple(report for _, report in runs),
     )
+
+
+def _plan_run(
+    stages: list[tuple[ConcreteModel, str]],
+    selected: dict[str, int],
+    options: dict[str, list[int | float]],
+) -> tuple[tuple[ConcreteModel, ...], dict[str, int | float]]:
+    chain = tuple(_with_parameters(model, selected, mode) for model, mode in stages)
+    report = {name: options[name][index] for name, index in selected.items()}
+    return chain, report
 
 
 def _with_parameters(

@@ -19,6 +19,7 @@ import MobsPySource.ConditionalStop
 import MobsPySource.NegativeSamples
 import MobsPySource.InactiveSpecies
 import MobsPySource.SpeciesHistory
+import MobsPySource.StageRestore
 import MobsPySource.EventAssignments
 import MobsPySource.EventTargets
 import MobsPySource.Conditions
@@ -32,3 +33,8 @@ import MobsPySource.TrajectoryWindows
 import MobsPySource.RandomSeeds
 import MobsPySource.EventPlaceholders
 import MobsPySource.EventDelays
+import MobsPySource.AntimonyEvents
+import MobsPySource.AntimonyReactions
+import MobsPySource.ExecutionPlan
+import MobsPySource.ExportUnits
+import MobsPySource.PopulationUnits

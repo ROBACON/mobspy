@@ -1,5 +1,6 @@
 import PythonFragment.Syntax
 import PythonFragment.Runtime
+import PythonFragment.Cartesian
 import PythonFragment.Numeric
 
 /-! Evaluation for the supported Python fragment. Expressions are pure. A failed lookup
@@ -14,7 +15,7 @@ def integerConversion (convert : Rat → Int) : Value K → Option (Value K)
   | _ => none
 
 def iterValues : Value K → Option (List (Value K))
-  | .list xs => some xs
+  | .list xs | .tuple xs => some xs
   | .pair a b => some [a, b]
   | .range n => some ((List.range n).map fun (i : Nat) => .integer i)
   | .dictionary d => some (d.keys.map Value.string)
@@ -121,11 +122,17 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
       guard f.globals.exactArithmetic
       return .finiteFloat ((← scalar x) + (← scalar y))
   | .first a => do
-    let .list xs ← eval f a | none
-    xs.head?
+    match ← eval f a with
+    | .list xs => xs.head?
+    | .pair x _ => return x
+    | .intTableRef addr => f.intTables addr 0
+    | _ => none
   | .last a => do
-    let .list xs ← eval f a | none
-    xs.getLast?
+    match ← eval f a with
+    | .list xs => xs.getLast?
+    | .pair _ y => return y
+    | .intTableRef addr => f.intTables addr (-1)
+    | _ => none
   | .sliceFrom a start => do
     let .list xs ← eval f a | none
     let .integer i ← eval f start | none
@@ -136,6 +143,7 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let v ← eval f fallback
     match t with
     | .table rows => return (rows.lookup k).getD v
+    | .readTable get => return (get k).getD v
     | .tableRef => return (f.tableValues k).getD v
     | _ => none
   | .tableFor name left right body => do
@@ -213,6 +221,11 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let obj ← eval f owner
     match obj with
     | .object tag _ => f.globals.functionCall (tag ++ "." ++ name) [obj]
+    | .string k => do
+      guard (name = "lower")
+      let s ← f.globals.toText k
+      guard (s.toList.all (fun c => c.toNat < 128))
+      return .string (← f.globals.fromText s.toLower)
     | .boolVector xs =>
       match name with
       | "any" => return .boolean (xs.any id)
@@ -244,6 +257,24 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .list xs ← eval f values | none
     let parts ← xs.mapM (textOf f)
     return .string (← f.globals.fromText (sep.intercalate parts))
+  | .asTuple values => do
+    let .list vs ← eval f values | none
+    return .tuple vs
+  | .zipDict keys values => do
+    let ks ← eval f keys >>= iterValues
+    let vs ← eval f values >>= iterValues
+    let names ← ks.mapM fun k => match k with | .string s => some s | _ => none
+    guard (names.length = vs.length ∧ names.Nodup)
+    return .table (names.zip vs)
+  | .productFor name axes body => do
+    let .list pools ← eval f axes | none
+    let elements ← pools.mapM iterValues
+    return .list (← (cartesian elements).mapM fun row => eval (f.bind name (.tuple row)) body)
+  | .mapPairs first second source body => do
+    let .list rows ← eval f source | none
+    return .list (← rows.mapM fun row => do
+      let .pair x y := row | none
+      eval ((f.bind first x).bind second y) body)
   | .strictZipFor first second left right body => do
     let .list xs ← eval f left | none
     let .list ys ← eval f right | none
@@ -261,7 +292,10 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let i ← eval f key
     match t, i with
     | .list xs, .integer j => xs[← listIndex xs.length j]?
+    | .pair a b, .integer j => [a, b][← listIndex 2 j]?
+    | .intTableRef addr, .integer j => f.intTables addr j
     | .table rows, .string k => rows.lookup k
+    | .readTable get, .string k => get k
     | .tableRef, .string k => f.tableValues k
     | .dictionary d, .string k => return .integer (← d.lookup k)
     | .mapping lookup, .string k => return .identity (← lookup k)
@@ -285,9 +319,11 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .string k ← eval f key | none
     return .boolean (lookup k).isSome
   | .missing k d => do
-    let .string s ← eval f k | none
-    let .dictRef ← eval f d | none
-    return .boolean (f.dict s).isNone
+    let key ← eval f k
+    match ← eval f d, key with
+    | .dictRef, .string s => return .boolean (f.dict s).isNone
+    | .intTableRef addr, .integer i => return .boolean (f.intTables addr i).isNone
+    | _, _ => none
   | .ite t a b => do
     match ← eval f t with
     | .boolean cond => if cond then eval f a else eval f b
@@ -323,6 +359,11 @@ def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
     let .list xs ← r.fields field | none
     let v ← eval f value
     return { f with record := some (r.set field (.list (xs ++ [v]))) }
+  | .newIntTable name =>
+    let addr := f.nextAddress
+    return { (f.bind name (.intTableRef addr)) with
+      nextAddress := addr + 1
+      intTables := fun a => if a = addr then fun _ => none else f.intTables a}
   | .skip => some f
   | .seq a b => do exec b (← exec a f)
   | .assign name e => return f.bind name (← eval f e)
@@ -335,6 +376,8 @@ def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
     let key ← eval f k
     match dest, key, v with
     | .dictRef, .string k, .integer i => return f.write k i
+    | .intTableRef addr, .integer i, _ =>
+      return {f with intTables := fun a j => if a = addr ∧ j = i then some v else f.intTables a j}
     | .tableRef, .string k, _ => return {f with tableValues := fun x => if x = k then some v else f.tableValues x}
     | .listRef, .integer i, _ => do
       let xs ← f.listValues

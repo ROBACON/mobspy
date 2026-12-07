@@ -5,7 +5,37 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from pint import Unit
+    from pint import Quantity, Unit
+
+
+def population_unit(
+    substance_unit: Unit | None,
+    particle: Unit,
+    volume_unit: Unit,
+    molar: bool,
+    density: bool,
+) -> Unit:
+    """Native unit for an explicitly unit-bearing population, on input and output."""
+    amount = particle if substance_unit is None else substance_unit
+    numerator = amount if molar else amount / particle
+    return numerator / volume_unit if density else numerator
+
+
+def native_population(
+    quantity: Quantity,
+    substance_unit: Unit | None,
+    particle: Unit,
+    volume_unit: Unit,
+    volume: float,
+) -> float:
+    """Convert either representation to the amount used to initialize the solver."""
+    dims = quantity.dimensionality
+    density = "[length]" in dims
+    target = population_unit(
+        substance_unit, particle, volume_unit, "[substance]" in dims, density
+    )
+    value = quantity.to(target).magnitude
+    return value * volume if density else value  # type: ignore[no-any-return]
 
 
 def rate_target(

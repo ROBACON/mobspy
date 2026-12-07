@@ -39,7 +39,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest", "pytest-cov", "pyyaml", "hypothesis", "mobspy[examples]", "setuptools-scm>=9,<10"]
+test = ["antimony>=3.0,<4", "pytest", "pytest-cov", "pyyaml", "hypothesis", "mobspy[examples]", "setuptools-scm>=9,<10"]
 examples = [
     "nbclient>=0.10,<1",
     "nbformat>=5,<6",

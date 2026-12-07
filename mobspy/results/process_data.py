@@ -11,11 +11,10 @@ from collections.abc import Mapping, Sequence
 from itertools import accumulate, pairwise
 from typing import Any
 
-from scipy.constants import N_A
-
 from mobspy.exceptions import SimulationError
 from mobspy.types import SampledTimeSeries
 from mobspy.units.registry import u
+from mobspy.units.scaling import population_unit
 
 
 def extract_time_and_volume_list(
@@ -110,15 +109,10 @@ def _apply_unit_y_conversion(
     """Apply substance/concentration unit conversion on the y-axis data."""
     substance = model_context.substance_unit if model_context is not None else None
     volume = model_context.volume_unit if model_context is not None else ur.liter
-    source = 1 * (substance if substance is not None else ur.dimensionless)
     target_is_molar = "[substance]" in ur.get_dimensionality(unit_y)
-    if substance is None and target_is_molar:
-        source *= ur.mole / N_A
-    elif substance is not None and not target_is_molar:
-        source *= N_A / ur.mole
-
-    if output_concentration:
-        source /= volume
+    source = 1 * population_unit(
+        substance, ur.particle, volume, target_is_molar, output_concentration
+    )
     _multiply_data_by_factor(converted_data, source.to(unit_y).magnitude)
 
 

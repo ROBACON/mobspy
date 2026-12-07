@@ -50,6 +50,10 @@ inductive Expr where
   | length (value : Expr)
   | rangeTo (stop : Expr)
   | joinStrings (separator : String) (values : Expr)
+  | asTuple (values : Expr)
+  | zipDict (keys values : Expr)
+  | productFor (name : String) (axes body : Expr)
+  | mapPairs (first second : String) (source body : Expr)
   | strictZipFor (first second : String) (left right body : Expr)
   | flatFor (name : String) (iter body : Expr)
   | pair (left right : Expr)
@@ -72,6 +76,7 @@ inductive FieldInit where
   deriving FromJson, ToExpr, Inhabited
 
 inductive Stmt where
+  | newIntTable (name : String)
   | copyList (name : String) (source : Expr)
   | newRecord (name qualifiedName : String) (fields : List FieldInit)
   | setAdd (owner value : Expr)

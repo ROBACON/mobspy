@@ -519,6 +519,28 @@ def test_reappearing_species_uses_last_active_amount(
     assert chain.fres["A"][-1] == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("concentration", [False, True])
+def test_returning_species_keeps_particles_at_each_stage_volume(concentration):
+    first = _constant_plain_stage(12, 2 * u.L, "directmethod")
+    clock = BaseSpecies(["Clock"])
+    clock(1)
+    clock >> Zero @ 1
+    gap = Simulation(clock)
+    gap.volume, gap.duration, gap.simulation_method = 5 * u.L, 1, "directmethod"
+    final = _constant_plain_stage(91, 3 * u.L, "directmethod")
+    chain = first + gap + final
+    chain.run(
+        jobs=1, plot_data=False, save_data=False, output_concentration=concentration
+    )
+
+    times = chain.fres["Time"]
+    assert times[-1] == pytest.approx(3)
+    volumes = [2 if t <= 1 else 5 if t <= 2 else 3 for t in times]
+    assert set(volumes) == {2, 5, 3}
+    expected = [12 / volume if concentration else 12 for volume in volumes]
+    assert chain.fres["A"] == pytest.approx(expected)
+
+
 def test_reappearing_species_uses_terminal_amount_in_source_units():
     a = BaseSpecies(["A"])
     a(12 * u.nanomole)
@@ -569,3 +591,53 @@ def test_specific_initial_amount_survives_wildcard_parameter_sweep():
     assert amounts() == [(7, 11)]
     sim.update_model([background, 6 / u.liter])
     assert amounts() == [(7, 11)]
+
+
+def test_sweep_labels_follow_compiled_snapshot_and_explicit_updates():
+    from mobspy import ModelParameters
+
+    a = BaseSpecies(["A"])
+    k = ModelParameters([1, 2])
+    a >> Zero @ k
+    a(100)
+    sim = Simulation(a)
+    sim.duration = 0.1
+    sim.plot_data = False
+    sim.compile(verbose=False)
+    k.value[0] = 5
+    k.set_value([7, 9, 11])
+
+    def check_rates(expected):
+        exports = sim.generate_sbml()
+        rates = []
+        for xml in exports:
+            doc = libsbml.readSBMLFromString(xml)
+            rates.append(doc.getModel().getParameter("k").getValue())
+        sim.run()
+        assert rates == expected
+        assert sim.results.ts_model_parameters == [{"k": rate} for rate in expected]
+
+    check_rates([1, 2])
+    sim.update_model([k, [3, 4]])
+    check_rates([3, 4])
+
+
+def test_sweep_product_keeps_duplicate_options_and_labels_across_stages():
+    from mobspy import ModelParameters
+
+    a = BaseSpecies(["A"])
+    k = ModelParameters([1 / u.minute, 2 / u.minute])
+    initial = ModelParameters([20, 10, 20])
+    a >> Zero @ k
+    a(initial)
+    first, second = Simulation(a), Simulation(a)
+    first.duration, second.duration = 1 * u.minute, 60 * u.second
+    chain = first + second
+    chain.run(plot_data=False, output_concentration=False)
+    rows = [(n, rate) for n in [20, 10, 20] for rate in [1, 2]]
+    assert chain.results.ts_model_parameters == [
+        {"initial": n, "k": k} for n, k in rows
+    ]
+    for trajectory, (n, rate) in zip(chain.results["A"], rows, strict=True):
+        assert trajectory[0] == pytest.approx(n)
+        assert trajectory[-1] == pytest.approx(n * math.exp(-2 * rate), rel=1e-4)

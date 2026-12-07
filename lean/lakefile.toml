@@ -61,6 +61,16 @@ path = "../mobspy/sbml/trajectory.py"
 text = true
 
 [[input_file]]
+name = "exportUnits"
+path = "../mobspy/units/export.py"
+text = true
+
+[[input_file]]
+name = "unitTransfer"
+path = "../mobspy/units/transfer.py"
+text = true
+
+[[input_file]]
 name = "sbmlRunner"
 path = "../mobspy/sbml/runner.py"
 text = true
@@ -111,6 +121,16 @@ path = "../mobspy/dsl/logic_operators.py"
 text = true
 
 [[input_file]]
+name = "executionPlan"
+path = "../mobspy/runtime.py"
+text = true
+
+[[input_file]]
+name = "modelGeneration"
+path = "../mobspy/model_generation.py"
+text = true
+
+[[input_file]]
 name = "eventFunctions"
 path = "../mobspy/dsl/event_functions.py"
 text = true
@@ -131,4 +151,4 @@ needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
-needs = ["randomSeeds", "orderOperators", "speciesUtils", "sbmlRunner", "trajectory", "expansion", "speciesStrings", "compiler", "unitParameters", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion", "eventFunctions", "logicOperators"]
+needs = ["exportUnits", "unitTransfer", "randomSeeds", "orderOperators", "speciesUtils", "sbmlRunner", "trajectory", "expansion", "speciesStrings", "compiler", "unitParameters", "modelTypes", "rateFunctions", "unitScaling", "expressionNodes", "resultConversion", "eventFunctions", "modelGeneration", "executionPlan", "logicOperators"]

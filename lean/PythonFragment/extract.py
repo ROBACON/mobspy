@@ -2,6 +2,7 @@
 
 import ast
 import json
+import symtable
 import sys
 import tokenize
 from pathlib import Path
@@ -15,6 +16,22 @@ def unsupported(node):
 
 def comprehension(element, generators):
     match generators:
+        case [
+            ast.comprehension(
+                target=ast.Name(id=name),
+                iter=ast.Call(
+                    func=ast.Name(id="itertools.product") as callee,
+                    args=[ast.Starred(value=axes)],
+                    keywords=[],
+                ),
+                ifs=[],
+                is_async=0,
+            )
+        ] if getattr(callee, "resolved_import", False):
+            return {
+                "productFor": {"name": name, "axes": expr(axes), "body": expr(element)}
+            }
+
         case [
             ast.comprehension(
                 target=ast.Tuple(elts=[ast.Name(id=x), ast.Name(id=y)]),
@@ -35,6 +52,23 @@ def comprehension(element, generators):
                     "second": y,
                     "left": expr(a),
                     "right": expr(b),
+                    "body": expr(element),
+                }
+            }
+
+        case [
+            ast.comprehension(
+                target=ast.Tuple(elts=[ast.Name(id=x), ast.Name(id=y)]),
+                iter=source,
+                ifs=[],
+                is_async=0,
+            )
+        ]:
+            return {
+                "mapPairs": {
+                    "first": x,
+                    "second": y,
+                    "source": expr(source),
                     "body": expr(element),
                 }
             }
@@ -68,8 +102,28 @@ def comprehension(element, generators):
     return body
 
 
-def sequence_expr(node):  # noqa: PLR0911  # One translation per expression form.
+def sequence_expr(node):  # noqa: PLR0911, PLR0912  # One translation per expression form.
     match node:
+        case ast.Call(
+            func=ast.Name(id="tuple"),
+            args=[ast.GeneratorExp(elt=element, generators=generators)],
+            keywords=[],
+        ):
+            return {"asTuple": {"values": comprehension(element, generators)}}
+        case ast.Call(
+            func=ast.Name(id="dict"),
+            args=[
+                ast.Call(
+                    func=ast.Name(id="zip"),
+                    args=[keys, values],
+                    keywords=[
+                        ast.keyword(arg="strict", value=ast.Constant(value=True))
+                    ],
+                )
+            ],
+            keywords=[],
+        ):
+            return {"zipDict": {"keys": expr(keys), "values": expr(values)}}
         case ast.List(elts=[head, ast.Starred(value=tail)]):
             return {
                 "add": {
@@ -79,12 +133,26 @@ def sequence_expr(node):  # noqa: PLR0911  # One translation per expression form
             }
         case ast.List(elts=[value]):
             return {"singleton": {"value": expr(value)}}
+        case ast.List(elts=values):
+            return argument_list(map(expr, values))
         case ast.BinOp(left=a, op=ast.Add(), right=b):
             return {"add": {"left": expr(a), "right": expr(b)}}
         case ast.Call(func=ast.Name(id="len"), args=[x], keywords=[]):
             return {"length": {"value": expr(x)}}
         case ast.Call(func=ast.Name(id="range"), args=[x], keywords=[]):
             return {"rangeTo": {"stop": expr(x)}}
+        case ast.Call(
+            func=ast.Attribute(value=ast.Constant(value=str(sep)), attr="join"),
+            args=[ast.GeneratorExp(elt=element, generators=generators)],
+            keywords=[],
+        ):
+            # join exhausts this finite, pure generator in iteration order.
+            return {
+                "joinStrings": {
+                    "separator": sep,
+                    "values": comprehension(element, generators),
+                }
+            }
         case ast.Call(
             func=ast.Attribute(value=ast.Constant(value=str(sep)), attr="join"),
             args=[x],
@@ -101,7 +169,7 @@ def sequence_expr(node):  # noqa: PLR0911  # One translation per expression form
             raise unsupported(node)
 
 
-def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
+def numeric_expr(node):  # noqa: PLR0911, PLR0912  # One translation per operator.
     match node:
         case ast.UnaryOp(op=ast.Not(), operand=value):
             return {"logicalNot": {"value": expr(value)}}
@@ -126,6 +194,10 @@ def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
             return {"lessThan": {"left": expr(a), "right": expr(b)}}
         case ast.Compare(left=a, ops=[ast.Gt()], comparators=[b]):
             return {"above": {"left": expr(a), "right": expr(b)}}
+        case ast.Compare(left=a, ops=[ast.NotEq()], comparators=[b]):
+            return {
+                "logicalNot": {"value": {"equals": {"left": expr(a), "right": expr(b)}}}
+            }
         case ast.Compare(left=a, ops=[ast.Eq()], comparators=[b]):
             return {"equals": {"left": expr(a), "right": expr(b)}}
         case _:
@@ -244,6 +316,10 @@ def table_expr(node):  # noqa: PLR0911  # One translation per supported table ex
                     "body": expr(body),
                 }
             }
+        case ast.Call(func=ast.Attribute(value=d, attr="get"), args=[key], keywords=[]):
+            return {
+                "dictGet": {"table": expr(d), "key": expr(key), "fallback": "noneLit"}
+            }
         case ast.Call(
             func=ast.Attribute(value=d, attr="get"), args=[key, fallback], keywords=[]
         ):
@@ -303,7 +379,7 @@ def object_expr(node):  # noqa: PLR0911  # One translation per expression form.
         ):
             return {"invoke": {"name": name, "args": expr(arguments)}}
         case ast.Call(func=ast.Name(id=name), args=[first, *rest], keywords=[]) if (
-            name not in {"range", "len"}
+            name not in {"range", "len", "dict", "tuple"}
         ):
             args = {"singleton": {"value": expr(first)}}
             for arg in rest:
@@ -345,6 +421,10 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             return {"booleanLit": {"value": b}}
         case ast.Constant(value=n) if type(n) is int:
             return {"integer": {"value": n}}
+        case ast.UnaryOp(op=ast.USub(), operand=ast.Constant(value=n)) if (
+            type(n) is int
+        ):
+            return {"integer": {"value": -n}}
         case ast.Call(func=ast.Name(id="round"), args=[x], keywords=[]):
             return {"roundInt": {"arg": expr(x)}}
         case ast.Call(func=ast.Name(id="int"), args=[x], keywords=[]):
@@ -369,6 +449,10 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             left=x, ops=[ast.Is()], comparators=[ast.Constant(value=None)]
         ):
             return {"isNone": {"arg": expr(x)}}
+        case ast.Compare(
+            left=x, ops=[ast.IsNot()], comparators=[ast.Constant(value=None)]
+        ):
+            return {"logicalNot": {"value": {"isNone": {"arg": expr(x)}}}}
         case ast.Compare(left=k, ops=[ast.In()], comparators=[d]):
             return {"contains": {"table": expr(d), "key": expr(k)}}
         case ast.Compare(left=k, ops=[ast.NotIn()], comparators=[d]):
@@ -409,6 +493,28 @@ def block(nodes):
     return result
 
 
+def loop_body(nodes):
+    """A guarded continue skips the remaining statements of this iteration."""
+    for i, node in enumerate(nodes):
+        if (
+            isinstance(node, ast.If)
+            and not node.orelse
+            and node.body
+            and isinstance(node.body[-1], ast.Continue)
+        ):
+            guarded = {
+                "branch": {
+                    "test": expr(node.test),
+                    "yes": block(node.body[:-1]),
+                    "no": loop_body(nodes[i + 1 :]),
+                }
+            }
+            if i:
+                return {"seq": {"first": block(nodes[:i]), "rest": guarded}}
+            return guarded
+    return block(nodes)
+
+
 def field_init(keyword):
     match keyword:
         case ast.keyword(arg=str(name), value=ast.List(elts=[])):
@@ -419,7 +525,23 @@ def field_init(keyword):
             raise unsupported(keyword)
 
 
+def is_int_table(node):
+    match node:
+        case ast.AnnAssign(
+            target=ast.Name(),
+            annotation=ast.Subscript(
+                value=ast.Name(id="dict"), slice=ast.Tuple(elts=[ast.Name(id="int"), _])
+            ),
+            value=ast.Dict(keys=[]),
+        ):
+            return True
+        case _:
+            return False
+
+
 def stmt(node):  # noqa: PLR0911, PLR0912  # Each supported statement maps to one constructor.
+    if is_int_table(node):
+        return {"newIntTable": {"name": node.target.id}}
     match node:
         case ast.Expr(
             value=ast.Call(
@@ -484,11 +606,11 @@ def stmt(node):  # noqa: PLR0911, PLR0912  # Each supported statement maps to on
                     "key": k,
                     "value": v,
                     "table": expr(t),
-                    "body": block(body),
+                    "body": loop_body(body),
                 }
             }
         case ast.For(target=ast.Name(id=name), iter=it, body=body, orelse=[]):
-            return {"loop": {"name": name, "iter": expr(it), "body": block(body)}}
+            return {"loop": {"name": name, "iter": expr(it), "body": loop_body(body)}}
         case ast.Pass():
             return "skip"
         case _:
@@ -498,6 +620,77 @@ def stmt(node):  # noqa: PLR0911, PLR0912  # Each supported statement maps to on
 def parse_module(path):
     with tokenize.open(path) as source:
         return ast.parse(source.read(), filename=str(path))
+
+
+# Names whose Python behavior is implemented directly by a fragment instruction.
+MODELED_BUILTINS = {
+    "dict",
+    "enumerate",
+    "int",
+    "isinstance",
+    "len",
+    "list",
+    "range",
+    "round",
+    "set",
+    "str",
+    "tuple",
+    "zip",
+}
+
+
+def module_symbols(module):
+    """Ask CPython which identifiers are bound in the module's lexical scope."""
+    table = symtable.symtable(ast.unparse(module), "<fragment>", "exec")
+    return {s.get_name(): s for s in table.get_symbols()}
+
+
+def wildcard_import(module):
+    return any(
+        isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)
+        for n in ast.walk(module)
+    )
+
+
+def check_builtin_names(module, body, symbols, local_names=()):
+    reads = {
+        node.id
+        for root in body
+        for node in ast.walk(root)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+    } & MODELED_BUILTINS
+    if not reads:
+        return
+    bound = {
+        name
+        for name, s in symbols.items()
+        if s.is_assigned() or s.is_imported() or s.is_declared_global()
+    }
+    if wildcard_import(module) or "__builtins__" in bound:
+        raise ValueError("cannot resolve modeled built-ins in this module")
+    shadowed = reads & (bound | set(local_names))
+    if shadowed:
+        raise ValueError(f"shadowed modeled built-in: {', '.join(sorted(shadowed))}")
+
+
+def check_import(module, symbols, name):
+    """A lowered import must have one unambiguous binding in the module."""
+    symbol = symbols[name]
+    if symbol.is_assigned() or symbol.is_declared_global() or wildcard_import(module):
+        raise ValueError(f"ambiguous imported name: {name}")
+    # Imports under module-level guards also compete with the visible import.
+    pending = list(module.body)
+    count = 0
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            count += sum((a.asname or a.name.split(".")[0]) == name for a in node.names)
+        elif not isinstance(
+            node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            pending.extend(ast.iter_child_nodes(node))
+    if count != 1:
+        raise ValueError(f"ambiguous imported name: {name}")
 
 
 def imports(module):
@@ -527,6 +720,7 @@ def integer_constant(module, name):
 def record_fields(module, name):
     """Read the fields of a plain dataclass with a generated initializer."""
     (cls,) = [n for n in module.body if isinstance(n, ast.ClassDef) and n.name == name]
+    check_builtin_names(module, cls.body, module_symbols(module))
     names = imports(module)
     match cls.decorator_list:
         case [ast.Name(id=deco)] if names.get(deco) == "dataclasses.dataclass":
@@ -669,18 +863,10 @@ def function(module, fn, captured=(), *, checked=False):
         for n in ast.walk(fn)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
     }
-    if (bindings | set(params)) & {
-        "str",
-        "isinstance",
-        "round",
-        "int",
-        "range",
-        "set",
-        "len",
-        "zip",
-        "enumerate",
-    }:
-        raise ValueError("the modeled built-ins must not be shadowed in the function")
+    symbols = module_symbols(module)
+    check_builtin_names(
+        module, fn.body, symbols, bindings | set(params) | set(captured)
+    )
     imported = imports(module)
     functions = {item.name for item in module.body if isinstance(item, ast.FunctionDef)}
     local_names = bindings | set(params) | set(captured)
@@ -691,6 +877,7 @@ def function(module, fn, captured=(), *, checked=False):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             local = node.func.id
             if local in imported and local not in local_names:
+                check_import(module, symbols, local)
                 node.func.id = imported[local]
                 node.func.resolved_import = True
     body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
@@ -715,7 +902,7 @@ def function(module, fn, captured=(), *, checked=False):
             ast.AnnAssign(target=ast.Name(id=name), value=ast.Dict(keys=[]))
             | ast.Assign(targets=[ast.Name(id=name)], value=ast.Dict(keys=[])),
             *rest,
-        ]:
+        ] if not is_int_table(statements[0]):
             table, statements = name, rest
     return {
         "params": params,

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeAlias, runtime_checkable
 
@@ -218,6 +219,13 @@ class ParameterUsedInfo:
     # Native initial amounts, indexed in the same order as the parameter values.
     initial_amounts: list[int | float] | None = None
     is_event_delay: bool = False
+
+    def __post_init__(self) -> None:
+        # Keep the declared sweep in the same snapshot as its native bindings.
+        if self.object is not None:
+            self.object = copy(self.object)
+            if isinstance(self.object.value, list):
+                self.object.value = list(self.object.value)
 
 
 # --- Composite structures ---

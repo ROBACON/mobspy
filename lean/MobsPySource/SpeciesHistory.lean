@@ -125,4 +125,21 @@ theorem last_active (stages : List Stage) (h : History) :
     simp only [List.findSome?_cons, List.findSome?_nil]
     cases rest.reverse.findSome? (fun s => entry s k) <;> cases entry s k <;> rfl
 
+/-- Immediately before a species returns, its history still contains the amount
+and index from the last active stage, regardless of earlier history. -/
+theorem recorded_before_return (prior gap : List Stage) (s : Stage) (h : History)
+    (key : String) (initial last : Rat) (samples : List Rat)
+    (active : s.submitted.lookup key = some initial)
+    (reported : s.reported.lookup key = some samples) (terminal : samples.getLast? = some last)
+    (absent : ∀ t ∈ gap, t.submitted.lookup key = none) :
+    ∃ history, (prior ++ s :: gap).foldlM record h = some history ∧
+      history key = some (.pair (.finiteFloat (last * s.volume)) (.integer s.index)) := by
+  refine ⟨_, last_active _ _, ?_⟩
+  have empty : gap.reverse.findSome? (fun t => entry t key) = none := by
+    apply List.findSome?_eq_none_iff.mpr
+    intro t ht
+    simp [entry, absent t (List.mem_reverse.mp ht)]
+  simp only [List.reverse_append, List.reverse_cons, List.findSome?_append, empty, Option.none_or]
+  simp [entry, saved, active, reported, terminal]
+
 end MobsPySource.SpeciesHistory

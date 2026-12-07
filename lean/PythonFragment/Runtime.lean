@@ -17,6 +17,7 @@ inductive Value (K : Type) where
   | string (s : K)
   | pair (a b : Value K)
   | list (xs : List (Value K))
+  | tuple (xs : List (Value K))
   | range (stop : Nat)
   | numericMatrix (columns : List (List Rat))
   | numericVector (values : List Rat)
@@ -25,6 +26,7 @@ inductive Value (K : Type) where
   | boolean (b : Bool)
   | listRef
   | tableRef
+  | readTable (get : K → Option (Value K))
   | table (rows : List (K × Value K))
   | dictionary (d : Dictionary K)
   | object (className : String) (field : String → Option (Value K))
@@ -35,6 +37,7 @@ inductive Value (K : Type) where
   | closureRef
   | recordRef
   | dictRef
+  | intTableRef (address : Nat)
 
 /-- Implementations of imported pure dictionary functions and plain record constructors. -/
 structure Globals (K : Type) where
@@ -61,6 +64,8 @@ structure Frame (K : Type) where
   locals : String → Option (Value K)
   dict : Dict K
   tableValues : K → Option (Value K) := fun _ => none
+  nextAddress : Nat := 0
+  intTables : Nat → Int → Option (Value K) := fun _ _ => none
   listValues : Option (List (Value K)) := none
   keys : List K := []
   record : Option (RecordValue K) := none

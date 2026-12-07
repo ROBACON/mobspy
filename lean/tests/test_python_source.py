@@ -39,9 +39,62 @@ def test_extracted_python_files_are_tracked_by_lake():
             assert (module.parent / path).resolve() in tracked, (module.name, path)  # noqa: S101
 
 
+@pytest.fixture(scope="module")
+def proof_project(tmp_path_factory):
+    """Share the clean build across mutations and restore each input after use."""
+    root = tmp_path_factory.mktemp("source_proofs")
+    project = root / "lean"
+    shutil.copytree(
+        LEAN,
+        project,
+        ignore=shutil.ignore_patterns(".lake", "__pycache__", ".pytest_cache"),
+    )
+    for source in source_inputs():
+        destination = root / source.relative_to(LEAN.parent)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, destination)
+    return project
+
+
 @pytest.mark.parametrize(
     ("target", "original", "mutation", "proof"),
     [
+        (
+            SCALING,
+            "amount if molar else amount / particle",
+            "amount",
+            "PopulationUnits",
+        ),
+        (
+            Path("mobspy/units/export.py"),
+            'UnitComponent("dimensionless", scale, direction)',
+            'UnitComponent("dimensionless", scale, power * direction)',
+            "ExportUnits",
+        ),
+        (
+            RUNNER,
+            "stages[source_stage][0].simulation_method.lower()",
+            "stages[stage][0].simulation_method.lower()",
+            "StageRestore",
+        ),
+        (
+            Path("mobspy/runtime.py"),
+            "options[name][index] for name, index",
+            "options[name][0] for name, index",
+            "ExecutionPlan",
+        ),
+        (
+            Path("mobspy/model_generation.py"),
+            "products = _antimony_side(reaction.products)",
+            "products = _antimony_side(reaction.reactants)",
+            "AntimonyReactions",
+        ),
+        (
+            Path("mobspy/model_generation.py"),
+            "at ({event.delay}) after",
+            "at (0) after",
+            "AntimonyEvents",
+        ),
         (
             Path("mobspy/units/parameters.py"),
             "], context.get_sbml_time_units_id()",
@@ -227,6 +280,12 @@ def test_extracted_python_files_are_tracked_by_lake():
         (SEEDS, '"seed": seeds[index]', '"seed": seeds[0]', "RandomSeeds"),
     ],
     ids=[
+        "read-particles-as-native-amounts",
+        "raise-whole-unit-scale-to-spatial-power",
+        "round-using-target-instead-of-source-method",
+        "always-report-first-sweep-option",
+        "antimony-writes-reactants-as-products",
+        "antimony-discards-delay",
         "inverse-time-for-delay",
         "event-placeholders-can-fire",
         "advance-twice-before-yield",
@@ -262,27 +321,20 @@ def test_extracted_python_files_are_tracked_by_lake():
         "always-seed-first-repetition",
     ],
 )
-def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof):
-    project = tmp_path / "lean"
-    shutil.copytree(
-        LEAN,
-        project,
-        ignore=shutil.ignore_patterns(".lake", "__pycache__", ".pytest_cache"),
-    )
-    for source in source_inputs():
-        destination = tmp_path / source.relative_to(LEAN.parent)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, destination)
-    command = ["lake", "build", "MobsPySource"]
-    subprocess.run(command, cwd=project, check=True)  # noqa: S603
+def test_source_change_breaks_proof(proof_project, target, original, mutation, proof):
+    command = ["lake", "build", f"MobsPySource.{proof}"]
+    subprocess.run(command, cwd=proof_project, check=True)  # noqa: S603
 
-    source = tmp_path / target
+    source = proof_project.parent / target
     text = source.read_text(encoding="utf-8")
     assert text.count(original) == 1  # noqa: S101
-    source.write_text(text.replace(original, mutation), encoding="utf-8")
-    result = subprocess.run(  # noqa: S603
-        command, cwd=project, capture_output=True, text=True, check=False
-    )
+    try:
+        source.write_text(text.replace(original, mutation), encoding="utf-8")
+        result = subprocess.run(  # noqa: S603
+            command, cwd=proof_project, capture_output=True, text=True, check=False
+        )
+    finally:
+        source.write_text(text, encoding="utf-8")
     diagnostics = result.stdout + result.stderr
     assert result.returncode != 0  # noqa: S101
     assert f"error: MobsPySource/{proof}.lean" in diagnostics  # noqa: S101

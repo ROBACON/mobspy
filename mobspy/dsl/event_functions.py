@@ -10,6 +10,7 @@ from mobspy.exceptions import EventError
 from mobspy.types import CompilationContext, Delta, EventData, SimulationEventData
 from mobspy.units.handler import convert_counts as uh_convert_counts
 from mobspy.units.handler import native_event_delay
+from mobspy.units.scaling import scaled_reference
 
 if TYPE_CHECKING:
     from mobspy.types import ConcreteSpeciesId, EventsForSbml
@@ -162,6 +163,10 @@ def _event_assignment(
         # Validate the declared units even though the value remains symbolic.
         uh_convert_counts(units, 1, ctx.dimension, model_context=ctx.model_context)
         token = value.name
+        if isinstance(units, Quantity) and ctx.model_context is not None:
+            token = scaled_reference(
+                token, ctx.model_context.particle_parameter_factor(units)
+            )
     else:
         units = value
         # At unit volume this converts units while preserving an amount or

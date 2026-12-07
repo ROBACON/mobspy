@@ -9,17 +9,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-import libsbml as sbml
 from pint import DimensionalityError, Quantity, Unit
 from scipy.constants import N_A
 
 from mobspy.dsl.mobspy_parameters import initial_quantity_options
 from mobspy.exceptions import UnitError
 from mobspy.expressions.evaluation import OverrideQuantity
+from mobspy.units.export import export_units
 from mobspy.units.registry import u as _mobspy_u
 from mobspy.units.scaling import (
     count_rate_basis,
     literal_rate_value,
+    native_population,
     particle_rate_factor,
     rate_target,
     scaled_reference,
@@ -31,55 +32,6 @@ _ur = _mobspy_u.unit_registry_object
 # Tolerance for floating-point unit magnitude comparison (0.99..1.01 ~ 1.0)
 _UNIT_MATCH_LOWER = 0.99
 _UNIT_MATCH_UPPER = 1.01
-
-
-# ---------------------------------------------------------------------------
-# Pint unit -> libsbml UnitDefinition mapping
-# ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _SbmlUnitComponent:
-    """One <unit> element inside an SBML <unitDefinition>."""
-
-    kind: int
-    exponent: int = 1
-    scale: int = 0
-    multiplier: float = 1.0
-
-
-# Lookup table: Pint unit string -> list of SBML unit components.
-# Composite units (e.g. molar = mol/L) are expressed as multiple components.
-_PINT_TO_SBML: dict[str, list[_SbmlUnitComponent]] = {
-    # Time
-    "second": [_SbmlUnitComponent(sbml.UNIT_KIND_SECOND)],
-    "minute": [_SbmlUnitComponent(sbml.UNIT_KIND_SECOND, multiplier=60)],
-    "hour": [_SbmlUnitComponent(sbml.UNIT_KIND_SECOND, multiplier=3600)],
-    "day": [_SbmlUnitComponent(sbml.UNIT_KIND_SECOND, multiplier=86400)],
-    # Substance
-    "mole": [_SbmlUnitComponent(sbml.UNIT_KIND_MOLE)],
-    "millimole": [_SbmlUnitComponent(sbml.UNIT_KIND_MOLE, scale=-3)],
-    "micromole": [_SbmlUnitComponent(sbml.UNIT_KIND_MOLE, scale=-6)],
-    "nanomole": [_SbmlUnitComponent(sbml.UNIT_KIND_MOLE, scale=-9)],
-    # Volume / length^3
-    "liter": [_SbmlUnitComponent(sbml.UNIT_KIND_LITRE)],
-    "litre": [_SbmlUnitComponent(sbml.UNIT_KIND_LITRE)],
-    "milliliter": [_SbmlUnitComponent(sbml.UNIT_KIND_LITRE, scale=-3)],
-    "millilitre": [_SbmlUnitComponent(sbml.UNIT_KIND_LITRE, scale=-3)],
-    "microliter": [_SbmlUnitComponent(sbml.UNIT_KIND_LITRE, scale=-6)],
-    "microlitre": [_SbmlUnitComponent(sbml.UNIT_KIND_LITRE, scale=-6)],
-    # Length (for non-3D or when user specifies length directly)
-    "meter": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE)],
-    "metre": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE)],
-    "decimeter": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-1)],
-    "decimetre": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-1)],
-    "centimeter": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-2)],
-    "centimetre": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-2)],
-    "millimeter": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-3)],
-    "millimetre": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-3)],
-    "micrometer": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-6)],
-    "micrometre": [_SbmlUnitComponent(sbml.UNIT_KIND_METRE, scale=-6)],
-}
 
 
 # ---------------------------------------------------------------------------
@@ -313,71 +265,35 @@ class ModelUnitContext:
         _, factor, per_count = self._rate_units(self._to_plain_quantity(units), order)
         return scaled_reference(expression, factor), per_count
 
-    def convert_counts(  # noqa: PLR0911  # many returns
+    def convert_counts(
         self,
         quantity: int | float | Quantity | Any,
         volume: int | float,
     ) -> Any:
-        """Convert species count/concentration to model units."""
+        """Convert an amount or a density to the stage's native substance unit."""
         if not isinstance(quantity, Quantity):
-            return quantity
+            return quantity  # Bare numbers are already in the model's native units.
 
         quantity = self._to_plain_quantity(quantity)
-        dim_dict = dict(quantity.dimensionality)
-        has_length = "[length]" in dim_dict
-        has_substance = "[substance]" in dim_dict
-        is_dimensionless = len(dim_dict) == 0
-
-        if not has_length and not has_substance and not is_dimensionless:
-            raise UnitError(
-                f"The assigned quantity {quantity} is"
-                " neither a count nor a concentration"
-            )
-
-        if is_dimensionless:
-            return quantity.magnitude
-
         try:
-            if has_substance:
-                if has_length:
-                    # Concentration (e.g. molar, millimolar)  # noqa: ERA001
-                    if self.substance_is_molar:
-                        if self.substance_unit is None:
-                            raise UnitError(
-                                "substance_unit is required for "
-                                "molar concentration conversion"
-                            )
-                        target = self.substance_unit / self.volume_unit
-                        converted = quantity.to(target)
-                        # Multiply by volume to get amount
-                        return converted.magnitude * volume
-                    # Convert to moles/volume_unit then to counts
-                    target = _ur.mole / self.volume_unit
-                    converted = quantity.to(target)
-                    return converted.magnitude * volume * N_A
-                # Pure substance amount (e.g. 5 * u.mole)
-                if self.substance_is_molar:
-                    if self.substance_unit is None:
-                        raise UnitError(
-                            "substance_unit is required for molar substance conversion"
-                        )
-                    converted = quantity.to(self.substance_unit)
-                    return converted.magnitude
-                converted = quantity.to(_ur.mole)
-                return converted.magnitude * N_A
-            if has_length:
-                # Count concentration (e.g. 1/L)
-                target = self.volume_unit**-1
-                converted = quantity.to(target)
-                return converted.magnitude * volume
-            return quantity.magnitude
-
+            return native_population(
+                quantity, self.substance_unit, _ur.particle, self.volume_unit, volume
+            )
         except (DimensionalityError, TypeError, ValueError) as e:
             raise UnitError(
-                str(e) + "\n"
-                f"Problem converting count {quantity}\n"
-                "Is it really a count or concentration?"
+                f"The assigned quantity {quantity} is neither a count "
+                f"nor a concentration: {e}"
             ) from e
+
+    def particle_parameter_factor(self, units: Quantity) -> float:
+        """Supply the implicit particle unit of a population-valued parameter.
+
+        Parameter binding already converted the explicit unit dimensions. At
+        an event assignment only the particle numerator can still be missing.
+        """
+        if self.substance_unit is None or "[substance]" in units.dimensionality:
+            return 1.0
+        return float((1 * _ur.particle).to(self.substance_unit).magnitude)
 
     def convert_volume(self, volume: int | float | Quantity) -> int | float:
         """Convert a volume quantity to model volume units."""
@@ -421,23 +337,8 @@ class ModelUnitContext:
 
     def create_sbml_unit_definitions(self, model: Any) -> None:
         """Create UnitDefinition elements on an SBML model object."""
-        # Native time, substance and volume units
-        time_id = self.get_sbml_time_units_id()
-        _create_unit_def(model, time_id, self.time_unit)
-
-        # Substance unit
-        if self.substance_is_molar:
-            if self.substance_unit is None:
-                raise UnitError("substance_unit is required for SBML unit definition")
-            sub_id = self.get_sbml_substance_units_id()
-            _create_unit_def(model, sub_id, self.substance_unit)
-
-        vol_id = self.get_sbml_volume_units_id()
-        _create_unit_def(model, vol_id, self.volume_unit)
-
-        # Rate unit (per model time) - always useful
-        rate_id = f"per_{time_id}"
-        _create_rate_unit_def(model, rate_id, self.time_unit)
+        for unit in export_units(self):
+            unit.write_sbml(model)
 
     # ------------------------------------------------------------------
     # Dimension extraction (static, no instance needed)
@@ -668,97 +569,3 @@ def _sanitize_sbml_id(unit_str: str) -> str:
     if result and not result[0].isalpha():
         result = "unit_" + result
     return result
-
-
-def _create_unit_def(model: Any, unit_id: str, pint_unit: Unit) -> None:
-    """Create an SBML UnitDefinition from a Pint unit, using the lookup table."""
-    unit_str = str(pint_unit)
-
-    # Built-in unit kinds are valid references and cannot be redefined.
-    if sbml.UnitKind_isValidUnitKindString(
-        unit_id, model.getLevel(), model.getVersion()
-    ):
-        return
-
-    # Try direct lookup first
-    components = _PINT_TO_SBML.get(unit_str)
-
-    if components is None:
-        # Try to decompose: convert to base units and build from there
-        components = _decompose_pint_unit(pint_unit)
-
-    if components is None:
-        # Fallback: dimensionless  # noqa: ERA001  # kept as documentation reference
-        components = [_SbmlUnitComponent(sbml.UNIT_KIND_DIMENSIONLESS)]
-
-    ud = model.createUnitDefinition()
-    ud.setId(unit_id)
-    for comp in components:
-        u = ud.createUnit()
-        u.setKind(comp.kind)
-        u.setExponent(comp.exponent)
-        u.setScale(comp.scale)
-        u.setMultiplier(comp.multiplier)
-
-
-def _create_rate_unit_def(model: Any, rate_id: str, time_unit: Unit) -> None:
-    """Create a per-time-unit definition for rates."""
-    time_str = str(time_unit)
-    time_components = _PINT_TO_SBML.get(time_str)
-
-    if time_components is None:
-        time_components = _decompose_pint_unit(time_unit)
-    if time_components is None:
-        time_components = [_SbmlUnitComponent(sbml.UNIT_KIND_SECOND)]
-
-    ud = model.createUnitDefinition()
-    ud.setId(rate_id)
-    for comp in time_components:
-        u = ud.createUnit()
-        u.setKind(comp.kind)
-        u.setExponent(-comp.exponent)  # Invert for "per"
-        u.setScale(comp.scale)
-        u.setMultiplier(comp.multiplier)
-
-
-def _decompose_pint_unit(pint_unit: Unit) -> list[_SbmlUnitComponent] | None:
-    """Decompose a Pint unit into SBML unit components via base units."""
-    try:
-        # Get the quantity in base SI units
-        q = (1 * pint_unit).to_base_units()  # pyright: ignore[reportAttributeAccessIssue]  # pint method
-        magnitude = q.magnitude
-        dim = dict(q.dimensionality)
-    except (DimensionalityError, TypeError, ValueError, AttributeError):
-        return None
-
-    components: list[_SbmlUnitComponent] = []
-
-    # Map Pint base dimensions to SBML unit kinds
-    dim_to_kind = {
-        "[time]": sbml.UNIT_KIND_SECOND,
-        "[length]": sbml.UNIT_KIND_METRE,
-        "[substance]": sbml.UNIT_KIND_MOLE,
-        "[mass]": sbml.UNIT_KIND_KILOGRAM,
-        "[temperature]": sbml.UNIT_KIND_KELVIN,
-    }
-
-    first = True
-    for dim_name, power in dim.items():
-        kind = dim_to_kind.get(dim_name)
-        if kind is None:
-            continue
-        comp = _SbmlUnitComponent(
-            kind=kind,
-            exponent=int(real_magnitude(power)),
-            scale=0,
-            # Put the magnitude multiplier on the first component only
-            multiplier=magnitude if first else 1.0,
-        )
-        components.append(comp)
-        if first:
-            first = False
-
-    if not components:
-        return None
-
-    return components

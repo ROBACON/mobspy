@@ -17,6 +17,10 @@ This library describes how a small subset of Python executes. A function accepts
 
 The event-target proof iterates a two-element tuple in order and compares boolean values. For a finite set of string labels, `set(labels) - {key}` preserves membership at every other label and removes `key`. [Event target selection](../MobsPySource/EventTargets.lean)
 
+[Cartesian](Cartesian.lean) models the order of fully consumed finite products. A tuple comprehension produces an immutable tuple, and a strict zip of unique string keys with an equally long iterable produces their dictionary. The sweep proof uses these operations to associate the selected indices with each stage and the reported parameter values.
+
+The extractor checks CPython’s static module bindings before treating names such as `len` and `zip` as built-ins. It rejects ambiguous imports, including a modeled call reached through a wildcard import. This assumes ordinary Python module initialization with the standard built-ins and no dynamic rebinding through reflection or monkey-patching. The differential tests execute accepted examples in CPython and Lean and check that shadowed names are rejected. [Name-resolution tests](../tests/test_fragment_names.py)
+
 ## Proving another function
 
 Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and use `pythonFromFile%` with a path relative to the proof file. Write the expected result independently of the implementation, then prove it for the extracted function. [CountStoichiometry](../MobsPySource/CountStoichiometry.lean) shows this for a loop that sums repeated entries. [StageTransfer](../MobsPySource/StageTransfer.lean) proves properties of a scalar return value.
@@ -33,6 +37,8 @@ Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and
 
 [SampleVolumes](../MobsPySource/SampleVolumes.lean) uses a list comprehension over two lists with `zip(..., strict=True)`. The interpreter binds both elements for each pair and rejects inputs with unequal lengths. The comprehension body here is pure.
 
+[AntimonyEvents](../MobsPySource/AntimonyEvents.lean) uses a string separator’s `join` method on a finite, pure generator over a list of pairs. Evaluation unpacks each pair into the generator’s two local variables and preserves iteration order.
+
 [StageSeed](../MobsPySource/StageSeed.lean) checks a string against a set literal of strings. For built-in strings this membership test depends only on equality with a literal member.
 
 [ConditionalStop](../MobsPySource/ConditionalStop.lean) uses an early return from an enumerated list, a finite numeric comparison, and a dictionary comprehension that slices each column. The loop evaluates the return expression only for the first matching row. If it exhausts the list, evaluation continues with the last loop bindings.
@@ -40,6 +46,8 @@ Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and
 [NegativeSamples](../MobsPySource/NegativeSamples.lean) reads a column prefix from a numeric matrix and compares each element with a scalar. On a boolean vector, `any()` tests for a true element and `argmax()` returns the first true index, or zero for a nonempty all-false vector. Empty vectors have no maximum. Entries represent finite floats exactly for comparison with zero.
 
 [SpeciesHistory](../MobsPySource/SpeciesHistory.lean) iterates over a read-only dictionary with `items()` and writes pairs to a separate mutable dictionary supplied by the caller. All references to the writable dictionary share its lookup state across calls.
+
+[StageRestore](../MobsPySource/StageRestore.lean) reads a history dictionary by lookup and writes to a separate caller-owned dictionary. Each local integer-keyed dictionary gets a fresh address, so writes are visible through aliases. A guarded `continue` skips the remaining statements of the current iteration. The fragment also reads pairs by integer index and evaluates `str.lower()` for ASCII method names.
 
 [BinaryExpansion](../MobsPySource/BinaryExpansion.lean) observes the fully exhausted sequence of a finite generator whose only statement delegates with `yield from`. A call `f(*xs)` supplies the elements of a built-in list as positional arguments. The proof models the sequence returned by the imported `itertools.product` on finite pools. Generator suspension, external mutation between yields and exception timing are outside this observation.
 

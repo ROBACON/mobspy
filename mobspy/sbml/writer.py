@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import libsbml as sbml
 
 from mobspy.exceptions import SBMLError
+from mobspy.units.model_context import ModelUnitContext
 
 if TYPE_CHECKING:
     from mobspy.types import (
@@ -18,7 +19,6 @@ if TYPE_CHECKING:
         ReactionsForSbml,
         SpeciesForSbml,
     )
-    from mobspy.units.model_context import ModelUnitContext
 
 
 def check(value: Any, message: str = "error") -> None:
@@ -133,24 +133,13 @@ def _setup_units(
     model_context: ModelUnitContext | None,
 ) -> tuple[str, str, int]:
     """Configure unit definitions and return (time_id, substance_id, spatial_dim)."""
-    if model_context is not None:
-        model_context.create_sbml_unit_definitions(model)
-        return (
-            model_context.get_sbml_time_units_id(),
-            model_context.get_sbml_substance_units_id(),
-            model_context.dimension,
-        )
-
-    per_second = model.createUnitDefinition()
-    check(per_second, "create unit definition")
-    check(per_second.setId("per_second"), "set unit definition id")
-    unit = per_second.createUnit()
-    check(unit, "create unit")
-    check(unit.setKind(sbml.UNIT_KIND_SECOND), "set unit kind")
-    check(unit.setExponent(-1), "set unit exponent")
-    check(unit.setScale(0), "set unit scale")
-    check(unit.setMultiplier(1), "set unit multiplier")
-    return "second", "item", 3
+    context = model_context or ModelUnitContext()
+    context.create_sbml_unit_definitions(model)
+    return (
+        context.get_sbml_time_units_id(),
+        context.get_sbml_substance_units_id(),
+        context.dimension,
+    )
 
 
 def _create_compartment(
