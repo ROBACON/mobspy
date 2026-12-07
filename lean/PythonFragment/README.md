@@ -24,6 +24,10 @@ Add a module under [MobsPySource](../MobsPySource), import `PythonFragment`, and
 
 [ParameterRegistration](../MobsPySource/ParameterRegistration.lean) uses `pythonClosureFromFile%` to extract a function with one local callback and its enclosing return expression. The interpreter supports a read-only registry and a set whose elements have stable hashing and equality. A natural number represents each distinct set element. Each recursive call receives the set left by the preceding call.
 
+[StageMerge](../MobsPySource/StageMerge.lean) uses read-only column dictionaries, list indexing and slicing, list truth tests, and a dictionary comprehension over the keys of a union. The comprehension visits keys in insertion order, starting with the left dictionary. It evaluates one value per key. A finite float literal is decoded from its exact integer ratio.
+
+[SampleVolumes](../MobsPySource/SampleVolumes.lean) uses a list comprehension over two lists with `zip(..., strict=True)`. The interpreter binds both elements for each pair and rejects inputs with unequal lengths. The comprehension body here is pure.
+
 Import the new proof in [MobsPySource.lean](../MobsPySource.lean). If it reads another Python file, register that file as an `input_file` in [lakefile.toml](../lakefile.toml) and include it in the `needs` of `MobsPySource`. This makes a source edit recheck the proof on the next `lake build MobsPySource`.
 
 ## Extending the language

@@ -39,6 +39,38 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .functionRef name => some (.callable name)
   | .integer i => some (.integer i)
   | .stringLit text => return .string (← f.globals.fromText text)
+  | .floatRatio n d => return .finiteFloat (mkRat n d)
+  | .emptyList => return .list []
+  | .add a b => do
+    let x ← eval f a
+    let y ← eval f b
+    match x, y with
+    | .list xs, .list ys => return .list (xs ++ ys)
+    | .integer i, .integer j => return .integer (i + j)
+    | _, _ =>
+      guard f.globals.exactArithmetic
+      return .finiteFloat ((← scalar x) + (← scalar y))
+  | .first a => do
+    let .list xs ← eval f a | none
+    xs.head?
+  | .last a => do
+    let .list xs ← eval f a | none
+    xs.getLast?
+  | .sliceFrom a start => do
+    let .list xs ← eval f a | none
+    let .integer i ← eval f start | none
+    return .list (xs.drop (if i < 0 then (xs.length + i).toNat else i.toNat))
+  | .dictGet table key fallback => do
+    let .table rows ← eval f table | none
+    let .string k ← eval f key | none
+    let v ← eval f fallback
+    return (rows.lookup k).getD v
+  | .tableFor name left right body => do
+    let .table l ← eval f left | none
+    let .table r ← eval f right | none
+    let old := l.map Prod.fst
+    let keys := old ++ (r.map Prod.fst).filter (fun k => !(old.contains k))
+    return .table (← keys.mapM fun k => do return (k, ← eval (f.bind name (.string k)) body))
   | .singleton value => return .list [← eval f value]
   | .concatLists a b => do
     let .list xs ← eval f a | none
@@ -110,6 +142,11 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .list xs ← eval f values | none
     let parts ← xs.mapM (textOf f)
     return .string (← f.globals.fromText (sep.intercalate parts))
+  | .strictZipFor first second left right body => do
+    let .list xs ← eval f left | none
+    let .list ys ← eval f right | none
+    guard (xs.length = ys.length)
+    return .list (← (xs.zip ys).mapM fun (x, y) => eval ((f.bind first x).bind second y) body)
   | .flatFor name iter body => do
     let xs ← eval f iter >>= iterValues
     let lists ← xs.mapM fun v => do
@@ -121,6 +158,7 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let t ← eval f table
     let .string k ← eval f key | none
     match t with
+    | .table rows => rows.lookup k
     | .dictionary d => return .integer (← d.lookup k)
     | .mapping lookup => return .identity (← lookup k)
     | _ => none
@@ -140,8 +178,10 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .dictRef ← eval f d | none
     return .boolean (f.dict s).isNone
   | .ite t a b => do
-    let .boolean cond ← eval f t | none
-    if cond then eval f a else eval f b
+    match ← eval f t with
+    | .boolean cond => if cond then eval f a else eval f b
+    | .list xs => if xs.isEmpty then eval f b else eval f a
+    | _ => none
 
 /-- Each empty-list keyword creates a distinct list, and scalar keywords copy
 immutable values. The supported functions allocate at most one record. -/

@@ -14,6 +14,31 @@ def unsupported(node):
 
 
 def comprehension(element, generators):
+    match generators:
+        case [
+            ast.comprehension(
+                target=ast.Tuple(elts=[ast.Name(id=x), ast.Name(id=y)]),
+                iter=ast.Call(
+                    func=ast.Name(id="zip"),
+                    args=[a, b],
+                    keywords=[
+                        ast.keyword(arg="strict", value=ast.Constant(value=True))
+                    ],
+                ),
+                ifs=[],
+                is_async=0,
+            )
+        ]:
+            return {
+                "strictZipFor": {
+                    "first": x,
+                    "second": y,
+                    "left": expr(a),
+                    "right": expr(b),
+                    "body": expr(element),
+                }
+            }
+
     if not all(
         isinstance(g.target, ast.Name) and not g.ifs and not g.is_async
         for g in generators
@@ -45,7 +70,7 @@ def sequence_expr(node):
         case ast.List(elts=[value]):
             return {"singleton": {"value": expr(value)}}
         case ast.BinOp(left=a, op=ast.Add(), right=b):
-            return {"concatLists": {"left": expr(a), "right": expr(b)}}
+            return {"add": {"left": expr(a), "right": expr(b)}}
         case ast.Call(func=ast.Name(id="len"), args=[x], keywords=[]):
             return {"length": {"value": expr(x)}}
         case ast.Call(func=ast.Name(id="range"), args=[x], keywords=[]):
@@ -64,10 +89,13 @@ def sequence_expr(node):
 
 def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
     match node:
-        case ast.BoolOp(op=ast.Or(), values=[a, b]):
-            return {"ite": {"test": expr(a), "yes": expr(a), "no": expr(b)}}
-        case ast.BoolOp(op=ast.And(), values=[a, b]):
-            return {"ite": {"test": expr(a), "yes": expr(b), "no": expr(a)}}
+        case ast.BoolOp(op=ast.And() | ast.Or() as op, values=[*prefix, last]):
+            result = expr(last)
+            for value in reversed(prefix):
+                test = expr(value)
+                yes, no = (result, test) if isinstance(op, ast.And) else (test, result)
+                result = {"ite": {"test": test, "yes": yes, "no": no}}
+            return result
         case ast.BinOp(left=a, op=ast.Mult(), right=b):
             return {"multiply": {"left": expr(a), "right": expr(b)}}
         case ast.BinOp(left=a, op=ast.Div(), right=b):
@@ -103,6 +131,42 @@ def formatted_string(parts):
     return {"joinStrings": {"separator": "", "values": values}}
 
 
+def table_expr(node):
+    match node:
+        case ast.DictComp(
+            key=ast.Name(id=key),
+            value=body,
+            generators=[
+                ast.comprehension(
+                    target=ast.Name(id=name),
+                    iter=ast.BinOp(left=a, op=ast.BitOr(), right=b),
+                    ifs=[],
+                    is_async=0,
+                )
+            ],
+        ) if key == name:
+            return {
+                "tableFor": {
+                    "name": name,
+                    "left": expr(a),
+                    "right": expr(b),
+                    "body": expr(body),
+                }
+            }
+        case ast.Call(
+            func=ast.Attribute(value=d, attr="get"), args=[key, fallback], keywords=[]
+        ):
+            return {
+                "dictGet": {
+                    "table": expr(d),
+                    "key": expr(key),
+                    "fallback": expr(fallback),
+                }
+            }
+        case _:
+            return numeric_expr(node)
+
+
 def object_expr(node):
     match node:
         case ast.Attribute(value=obj, attr=field):
@@ -128,7 +192,7 @@ def object_expr(node):
                 }
             return {"invoke": {"name": name, "args": args}}
         case _:
-            return numeric_expr(node)
+            return table_expr(node)
 
 
 def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to one constructor.
@@ -155,6 +219,23 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             return {"contains": {"table": expr(d), "key": expr(k)}}
         case ast.Compare(left=k, ops=[ast.NotIn()], comparators=[d]):
             return {"missing": {"key": expr(k), "table": expr(d)}}
+        case ast.Constant(value=float(x)):
+            n, d = x.as_integer_ratio()
+            return {"floatRatio": {"numerator": n, "denominator": d}}
+        case ast.List(elts=[]):
+            return "emptyList"
+        case ast.Subscript(
+            value=a, slice=ast.Slice(lower=start, upper=None, step=None)
+        ) if start is not None:
+            return {"sliceFrom": {"values": expr(a), "start": expr(start)}}
+        case ast.Subscript(value=a, slice=ast.Constant(value=i)) if (
+            type(i) is int and i == 0
+        ):
+            return {"first": {"values": expr(a)}}
+        case ast.Subscript(
+            value=a, slice=ast.UnaryOp(op=ast.USub(), operand=ast.Constant(value=i))
+        ) if type(i) is int and i == 1:
+            return {"last": {"values": expr(a)}}
         case ast.Subscript(value=table, slice=key):
             return {"lookup": {"table": expr(table), "key": expr(key)}}
         case ast.Call(func=ast.Name(id=name), args=[arg], keywords=[]) if "." in name:
@@ -344,7 +425,15 @@ def function(module, fn, captured=()):
         for n in ast.walk(fn)
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
     }
-    if (bindings | set(params)) & {"str", "isinstance", "round", "int", "range", "len"}:
+    if (bindings | set(params)) & {
+        "str",
+        "isinstance",
+        "round",
+        "int",
+        "range",
+        "len",
+        "zip",
+    }:
         raise ValueError("the modeled built-ins must not be shadowed in the function")
     imported = imports(module)
     functions = {item.name for item in module.body if isinstance(item, ast.FunctionDef)}

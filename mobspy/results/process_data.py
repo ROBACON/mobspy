@@ -6,73 +6,30 @@ Handles converting the output data from a simulation into desired-units or conce
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
-from copy import deepcopy
-from typing import TYPE_CHECKING, Any
+from itertools import accumulate, pairwise
+from typing import Any
 
 from scipy.constants import N_A
 
-from mobspy.mobspy_logging import get_logger
+from mobspy.exceptions import SimulationError
+from mobspy.types import SampledTimeSeries
 from mobspy.units.registry import u
-
-if TYPE_CHECKING:
-    pass
-
-_logger = get_logger(__name__)
 
 
 def extract_time_and_volume_list(
     list_of_params: Sequence[Mapping[str, Any]],
 ) -> tuple[list[float], list[float], bool]:
-    """
-    This function extracts the list of durations from all
-    concatenated simulations (or one for single simulation).
-    It also extracts the respective volumes at each
-    simulation. It does not work if there is a change in
-    volume and a simulation without fixed duration.
-
-    Conditional simulations have a parameter called '_end_condition' in their dictionary
-
-    Args:
-        list_of_params: List of parameters of all concatenated simulations.
-    """
-    no_fixed_volume = False
-    no_fixed_dur = False
-    initial_volume: float = list_of_params[0]["volume"]
-    for par in list_of_params:
-        if par["_end_condition"] is not None:
-            no_fixed_dur = True
-
-        if par["volume"] != initial_volume:
-            no_fixed_volume = True
-
-    flag_concentration = True
-    if no_fixed_dur and len(list_of_params) > 1 and no_fixed_volume:
-        flag_concentration = False
-        _logger.warning(
-            "Could not resolve simulation volume due to "
-            "multiple simulations with at least one "
-            "with a conditional duration. The output "
-            "will be printed in counts instead"
-        )
-
-    volume_list: list[float] = []
-    previous_time: float = list_of_params[0]["duration"]
-    sim_time_list: list[float] = [previous_time]
-    if no_fixed_volume:
-        for i, par in enumerate(list_of_params):
-            volume_list.append(par["volume"])
-
-            if i == 0:
-                continue
-            current_time: float = previous_time + par["duration"]
-            sim_time_list.append(current_time)
-            previous_time = current_time
-    else:
-        volume_list = [initial_volume]
-        sim_time_list = [sum([par["duration"] for par in list_of_params])]
-
-    return volume_list, sim_time_list, flag_concentration
+    """Return volumes, cumulative end times, and whether change times are known."""
+    volumes = [p["volume"] for p in list_of_params]
+    ends = list(accumulate(p["duration"] for p in list_of_params))
+    changes = [i for i, (old, new) in enumerate(pairwise(volumes)) if old != new]
+    if not changes:
+        return [volumes[0]], [ends[-1]], True
+    # Conditional duration matters only if a later stage changes the volume.
+    known = all(p["_end_condition"] is None for p in list_of_params[: changes[-1] + 1])
+    return volumes, ends, known
 
 
 def convert_data_to_desired_unit(  # noqa: PLR0913  # complex function signature
@@ -102,7 +59,7 @@ def convert_data_to_desired_unit(  # noqa: PLR0913  # complex function signature
         Input data converted to the desired units.
     """
     ur = u.unit_registry_object
-    converted_data = deepcopy(data)
+    converted_data = {key: list(values) for key, values in data.items()}
 
     if unit_x is not None:
         # BasiCO returns time in the SBML model's time unit
@@ -182,26 +139,36 @@ def convert_concentration_to_counts(
         time_list: List of durations of each simulation (to check for respective volume
             in results).
     """
-    new_data: dict[str, Any] = {}
-    for key in data:
-        new_data[key] = []
+    if isinstance(data, SampledTimeSeries):
+        volumes = data.sample_volumes
+    else:
+        volumes = _volumes_from_schedule(data["Time"], time_list, volume_list)
+    return {
+        key: converted_data["Time"]
+        if key == "Time"
+        else _sample_amounts(values, volumes)
+        for key, values in data.items()
+    }
 
-    current_volume = volume_list[0]
-    k = 0
-    for i in range(len(data["Time"])):
-        if (
-            k < len(time_list)
-            and data["Time"][i] > time_list[k]
-            and k + 1 < len(volume_list)
-        ):
-            k = k + 1
-            current_volume = volume_list[k]
 
-        for key in data:
-            if key == "Time":
-                continue
-            new_data[key].append(data[key][i] * current_volume)
+def _sample_amounts(concentrations: list[float], volumes: list[float]) -> list[float]:
+    return [c * v for c, v in zip(concentrations, volumes, strict=True)]
 
-    new_data["Time"] = converted_data["Time"]
 
-    return new_data
+def _volumes_from_schedule(
+    samples: list[float], ends: list[float], volumes: list[float]
+) -> list[float]:
+    """Compatibility for backends that return only a concentration table."""
+    if len(volumes) == 1:
+        return [volumes[0]] * len(samples)
+    changes = {
+        end
+        for end, old, new in zip(ends[:-1], volumes[:-1], volumes[1:], strict=True)
+        if old != new
+    }
+    if any(t == u and t in changes for t, u in pairwise(samples)):
+        raise SimulationError(
+            "Repeated samples at a volume change require per-row volumes "
+            "from the backend (SampledTimeSeries)"
+        )
+    return [volumes[min(bisect_left(ends, t), len(volumes) - 1)] for t in samples]

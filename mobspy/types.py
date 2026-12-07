@@ -116,7 +116,11 @@ class SimulationBackend(Protocol):
         plan: ExecutionPlan,
         jobs: int = -1,
     ) -> BackendResults:
-        """Return native-unit concentrations for each sweep and repetition."""
+        """Return concentrations for each sweep and repetition.
+
+        Supply SampledTimeSeries with per-row volumes when a changing
+        compartment cannot be identified uniquely from the sample times.
+        """
         ...
 
 
@@ -381,6 +385,22 @@ ParameterSweepList = list[list[CompiledModel]]
 SimParams = SimulationParameters
 
 RawTimeSeries: TypeAlias = dict[str, list[float]]
+
+
+class SampledTimeSeries(dict[str, list[float]]):
+    """Backend concentrations and the compartment volume of each retained row.
+
+    Volumes and concentrations use the same (first-stage) volume unit.
+    Metadata is separate from the public species columns.
+    """
+
+    def __init__(self, data: RawTimeSeries, sample_volumes: list[float]) -> None:
+        super().__init__(data)
+        if len(sample_volumes) != len(data["Time"]):
+            raise ValueError("Expected one compartment volume per sample")
+        self.sample_volumes = sample_volumes
+
+
 BackendResults: TypeAlias = list[list[RawTimeSeries]]
 
 

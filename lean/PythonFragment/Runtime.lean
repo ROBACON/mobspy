@@ -19,6 +19,7 @@ inductive Value (K : Type) where
   | list (xs : List (Value K))
   | range (stop : Nat)
   | boolean (b : Bool)
+  | table (rows : List (K × Value K))
   | dictionary (d : Dictionary K)
   | object (className : String) (field : String → Option (Value K))
   | callable (name : String)

@@ -10,7 +10,13 @@ from mobspy.results.process_data import (
     extract_time_and_volume_list,
 )
 from mobspy.results.time_series import MobsPyTimeSeries, SimulationResults
-from mobspy.types import BackendResults, ExecutionPlan, TimeSeriesDataDict
+from mobspy.types import (
+    BackendResults,
+    ConcreteModel,
+    ExecutionPlan,
+    SampledTimeSeries,
+    TimeSeriesDataDict,
+)
 
 
 def process_results(
@@ -22,24 +28,8 @@ def process_results(
     if len(raw_results) != len(plan.models):
         raise SimulationError("Backend result count does not match the execution plan")
     output = dict(parameters[0])
-    first_model = plan.models[0][0]
-    context = first_model.unit_context
-    resolved = [dict(p) for p in parameters]
-    if context is not None:
-        for params, model in zip(resolved, plan.models[0], strict=True):
-            source = model.unit_context
-            if source is not None:
-                params["volume"] *= (
-                    (1 * source.volume_unit).to(context.volume_unit).magnitude
-                )
-                params["duration"] *= (
-                    (1 * source.time_unit).to(context.time_unit).magnitude
-                )
-    volumes, times, concentration_available = extract_time_and_volume_list(resolved)
     unit_y = output["unit_y"]
-    if not concentration_available or (
-        unit_y is not None and "[length]" not in unit_y.dimensionality
-    ):
+    if unit_y is not None and "[length]" not in unit_y.dimensionality:
         output["output_concentration"] = False
     models = [
         model.to_compiled_model(dict(model.species), dict(model.mappings))
@@ -52,11 +42,17 @@ def process_results(
     }
     combinations = plan.parameter_values or tuple({} for _ in plan.models)
     series: list[MobsPyTimeSeries] = []
-    for runs, values in zip(raw_results, combinations, strict=True):
+    for runs, values, chain in zip(raw_results, combinations, plan.models, strict=True):
         if len(runs) != plan.settings[0].repetitions:
             raise SimulationError(
                 "Backend repetition count does not match the execution plan"
             )
+        times: list[float] = []
+        volumes: list[float] = []
+        if not output["output_concentration"] and any(
+            not isinstance(run, SampledTimeSeries) for run in runs
+        ):
+            volumes, times = _backend_volume_schedule(parameters, chain)
         for data in runs:
             converted = convert_data_to_desired_unit(
                 data,
@@ -65,7 +61,7 @@ def process_results(
                 output["unit_x"],
                 output["unit_y"],
                 output["output_concentration"],
-                model_context=context,
+                model_context=chain[0].unit_context,
             )
             series.append(
                 MobsPyTimeSeries(TimeSeriesDataDict(converted, output, models), values)
@@ -73,3 +69,28 @@ def process_results(
     return SimulationResults(series, parameter_objects), SimulationResults(
         series[:1], None, True
     )
+
+
+def _backend_volume_schedule(
+    parameters: list[dict[str, Any]], chain: tuple[ConcreteModel, ...]
+) -> tuple[list[float], list[float]]:
+    """Resolve first-stage units for a backend that omitted row volumes."""
+    context = chain[0].unit_context
+    resolved = [dict(p) for p in parameters]
+    if context is not None:
+        for params, model in zip(resolved, chain, strict=True):
+            source = model.unit_context
+            if source is not None:
+                params["volume"] *= (
+                    (1 * source.volume_unit).to(context.volume_unit).magnitude
+                )
+                params["duration"] *= (
+                    (1 * source.time_unit).to(context.time_unit).magnitude
+                )
+    volumes, ends, known = extract_time_and_volume_list(resolved)
+    if not known:
+        raise SimulationError(
+            "Conditional stages with changing volumes require per-row volumes "
+            "from the backend (SampledTimeSeries)"
+        )
+    return volumes, ends

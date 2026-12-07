@@ -16,7 +16,12 @@ from mobspy.constants import END_FLAG_SPECIES_NAME
 from mobspy.exceptions import SimulationError
 from mobspy.lazy_import import LazyImporter as ipm_LazyImporter
 from mobspy.mobspy_logging import get_logger
-from mobspy.types import ConcreteSpeciesId, RunSettings, SBMLModelData
+from mobspy.types import (
+    ConcreteSpeciesId,
+    RunSettings,
+    SampledTimeSeries,
+    SBMLModelData,
+)
 from mobspy.units.transfer import amount_factor, normalize_time_series
 
 if TYPE_CHECKING:
@@ -66,6 +71,7 @@ def job_execution(
         i = packed
 
         added_data: dict[str, list[float]] = {}
+        sample_volumes: list[float] = []
         reformatted_data: dict[str, list[float]] = {}
         for j, (sim_par, template) in enumerate(zip(params, models, strict=True)):
             # Keep each stage's seed private to this repetition and its restarts.
@@ -84,6 +90,12 @@ def job_execution(
 
             # Use the same compartment size as the SBML writer.
             volume = model.parameters_for_sbml.get("volume", (1.0, ""))[0]
+            source, target = model.model_context, models[0].model_context
+            output_volume = float(volume)
+            if source is not None and target is not None:
+                output_volume = float(
+                    (volume * source.volume_unit).to(target.volume_unit).magnitude
+                )
             end_condition_not_satisfied = True
             if sim_par.conditional_duration is not None:
                 duration = sim_par.conditional_duration
@@ -114,12 +126,13 @@ def job_execution(
                     sbml_str = __sbml_new_initial_values(reported, model, sim_par)
                     duration *= 2
 
-                normalized = normalize_time_series(
-                    reformatted_data, model.model_context, models[0].model_context
-                )
+                normalized = normalize_time_series(reformatted_data, source, target)
                 added_data = __add_simulations_data(added_data, normalized)
+                sample_volumes = _merge_sample_volumes(
+                    sample_volumes, added_data["Time"], output_volume
+                )
 
-        return added_data
+        return SampledTimeSeries(added_data, sample_volumes)
 
     worker_count = (
         min(jobs, params[0].repetitions) if jobs > 0 else params[0].repetitions
@@ -281,78 +294,45 @@ def __sbml_new_initial_values(
     )
 
 
+def _merge_sample_volumes(
+    previous: list[float], merged_time: list[float], volume: float
+) -> list[float]:
+    """Assign the current volume to exactly the rows appended by the stage merge."""
+    return previous + [volume] * (len(merged_time) - len(previous))
+
+
+def _merge_stage_column(
+    previous: list[float], stage: list[float], previous_size: int, start: int, kept: int
+) -> list[float]:
+    """Pad a new species with zeros and carry a missing species forward."""
+    prefix = previous if previous else [0.0] * previous_size
+    last = previous[-1] if previous else 0.0
+    return prefix + (stage[start:] if stage else [last] * kept)
+
+
 def __add_simulations_data(
     added_data: dict[str, list[float]],
     reformatted_data: dict[str, list[float]],
 ) -> dict[str, list[float]]:
-    time_to_add = added_data["Time"][-1] if added_data.get("Time") else 0
-    new_data: dict[str, list[float]] = {}
-
-    for key in added_data:  # noqa: PLC0206  # iterating dict keys directly
-        new_data[key] = added_data[key]
-
-    __adjust_time_offsets(added_data, reformatted_data, time_to_add)
-    already_added_keys = __merge_existing_keys(new_data, added_data, reformatted_data)
-    __merge_new_keys(
-        new_data, added_data, reformatted_data, already_added_keys, time_to_add
-    )
-
-    if time_to_add != 0:
-        new_data["Time"] = added_data["Time"] + reformatted_data["Time"]
-    else:
-        new_data["Time"] = reformatted_data["Time"]
-
-    return new_data
-
-
-def __adjust_time_offsets(
-    added_data: dict[str, list[float]],
-    reformatted_data: dict[str, list[float]],
-    time_to_add: float,
-) -> None:
-    """Remove repeated initial values and offset time in reformatted data."""
-    if added_data and reformatted_data.get("Time") and reformatted_data["Time"][0] == 0:
-        for key in list(reformatted_data):
-            reformatted_data[key].pop(0)
-    for i in range(len(reformatted_data.get("Time", []))):
-        reformatted_data["Time"][i] = reformatted_data["Time"][i] + time_to_add
-
-
-def __merge_existing_keys(
-    new_data: dict[str, list[float]],
-    added_data: dict[str, list[float]],
-    reformatted_data: dict[str, list[float]],
-) -> set[str]:
-    """Merge species keys that exist in both added_data and reformatted_data."""
-    already_added_keys: set[str] = set()
-    for key in added_data:  # noqa: PLC0206  # iterating dict keys directly
-        if key == "Time":
-            continue
-        try:
-            new_data[key] = added_data[key] + reformatted_data[key]
-            already_added_keys.add(key)
-        except KeyError:
-            dummy = added_data[key][-1]
-            new_data[key] = added_data[key] + [dummy for _ in reformatted_data["Time"]]
-    return already_added_keys
-
-
-def __merge_new_keys(
-    new_data: dict[str, list[float]],
-    added_data: dict[str, list[float]],
-    reformatted_data: dict[str, list[float]],
-    already_added_keys: set[str],
-    time_to_add: float,
-) -> None:
-    """Merge species keys that only exist in reformatted_data."""
-    for key in reformatted_data:  # noqa: PLC0206  # iterating dict keys directly
-        if key == "Time" or key in already_added_keys:
-            continue
-        if time_to_add != 0:
-            new_data[key] = [0 for _ in added_data["Time"]]
-            new_data[key] = new_data[key] + reformatted_data[key]
-        else:
-            new_data[key] = reformatted_data[key]
+    """Append a stage, keeping the previous sample at a shared boundary."""
+    previous_time = added_data.get("Time", [])
+    stage_time = reformatted_data["Time"]
+    start = 1 if previous_time and stage_time and stage_time[0] == 0 else 0
+    offset = previous_time[-1] if previous_time else 0.0
+    kept_time = stage_time[start:]
+    times = previous_time + [t + offset for t in kept_time]
+    return {
+        key: times
+        if key == "Time"
+        else _merge_stage_column(
+            added_data.get(key, []),
+            reformatted_data.get(key, []),
+            len(previous_time),
+            start,
+            len(kept_time),
+        )
+        for key in added_data | reformatted_data
+    }
 
 
 def __remap_species(
