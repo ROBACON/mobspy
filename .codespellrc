@@ -2,7 +2,8 @@
 # Ref: https://github.com/codespell-project/codespell#using-a-config-file
 skip = .git,.git-meta,.gitignore,.gitattributes,*.svg,*.pdf,.codespellrc
 check-hidden = true
-ignore-regex = ^\s*"image/\S+": ".*
+# Exclude notebook image data and the Python AST class for the membership operator.
+ignore-regex = ^\s*"image/\S+": ".*|\bast\.NotIn\b
 ignore-words-list =
   # valid biology term used in NOR_gate example (inactivate the Promoter)
   inactivate
