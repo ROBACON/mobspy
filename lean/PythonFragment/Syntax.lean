@@ -34,6 +34,7 @@ inductive Expr where
   | roundInt (arg : Expr)
   | truncateInt (arg : Expr)
   | isStr (arg : Expr)
+  | contains (table key : Expr)
   | missing (key table : Expr)
   | ite (test yes no : Expr)
   deriving FromJson, ToExpr, Inhabited
@@ -46,6 +47,7 @@ inductive FieldInit where
 
 inductive Stmt where
   | newRecord (name qualifiedName : String) (fields : List FieldInit)
+  | setAdd (owner value : Expr)
   | appendField (owner : Expr) (field : String) (value : Expr)
   | skip
   | seq (first rest : Stmt)
@@ -62,6 +64,13 @@ structure Function where
   table : Option String
   body : Stmt
   result : Expr
+  deriving FromJson, ToExpr, Inhabited
+
+/-- A function defining one local callback before returning an expression. -/
+structure ClosureFunction where
+  outer : Function
+  localName : String
+  inner : Function
   deriving FromJson, ToExpr, Inhabited
 
 end PythonFragment

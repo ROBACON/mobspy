@@ -25,4 +25,8 @@ elab "pythonDataclassFields% " path:str name:str : term => do
   let json ← readSource "fields" path.getString name.getString
   return toExpr (← Lean.ofExcept (fromJson? (α := List String) json))
 
+elab "pythonClosureFromFile% " path:str name:str : term => do
+  let json ← readSource "closure" path.getString name.getString
+  return toExpr (← Lean.ofExcept (fromJson? (α := ClosureFunction) json))
+
 end PythonFragment

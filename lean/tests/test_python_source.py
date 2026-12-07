@@ -20,6 +20,12 @@ RUNNER = Path("mobspy/sbml/runner.py")
     ("target", "original", "mutation", "proof"),
     [
         (
+            RATES,
+            "parameters.add(ctx.parameter_exist[name])",
+            "pass",
+            "ParameterRegistration",
+        ),
+        (
             NODES,
             'f"({name}*c1)" if as_amount else name',
             "name if as_amount else name",
@@ -63,6 +69,7 @@ RUNNER = Path("mobspy/sbml/runner.py")
         ),
     ],
     ids=[
+        "omit-parameter-registration",
         "drop-volume-from-count-reference",
         "reverse-particle-exponent",
         "overwrite-repeated-species",

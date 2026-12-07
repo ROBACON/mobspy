@@ -8,8 +8,8 @@ by the extracted function. Fuel bounds interpreter recursion. -/
 namespace MobsPySource.ArithmeticRates
 open MobsPy.ArithmeticRates PythonFragment
 
-private def treeFn : Function := pythonFromFile% "../../mobspy/expressions/nodes.py" "_render_tree"
-private def builderFn : Function := pythonFromFile% "../../mobspy/expressions/nodes.py" "render_builder_rate"
+def treeFn : Function := pythonFromFile% "../../mobspy/expressions/nodes.py" "_render_tree"
+def builderFn : Function := pythonFromFile% "../../mobspy/expressions/nodes.py" "render_builder_rate"
 private def builderSpeciesFn : Function := pythonFromFile% "../../mobspy/expressions/nodes.py" "_builder_species"
 private def speciesFn : Function := pythonFromFile% "../../mobspy/expressions/nodes.py" "_sbml_species_text"
 private def literalFn : Function := pythonFromFile% "../../mobspy/expressions/nodes.py" "LiteralNode.render"
@@ -40,9 +40,13 @@ def encode : Rate → V
 
 private def noCalls : Dispatch := fun _ _ => none
 
-private def speciesText (decimal : Rat → String) (node : V) : Option V :=
+def speciesText (decimal : Rat → String) (node : V) : Option V :=
   execute decimal builderSpeciesFn [node] fun name args =>
     if name = "_sbml_species_text" then execute decimal speciesFn args noCalls else none
+
+/-- Execute the extracted literal method with no external calls. -/
+def literalText (decimal : Rat → String) (receiver : List (Value String)) :=
+  execute decimal literalFn receiver noCalls
 
 private def runTree (decimal : Rat → String) : Nat → List V → Option V
   | 0, _ => none
@@ -52,7 +56,7 @@ private def runTree (decimal : Rat → String) : Nat → List V → Option V
       | "_render_tree", children => runTree decimal fuel children
       | "_builder_species", [x] => speciesText decimal x
       | "bindParameter", [.string k] => some (.string k)
-      | "LiteralNode.render", receiver => execute decimal literalFn receiver noCalls
+      | "LiteralNode.render", receiver => literalText decimal receiver
       | _, _ => none
 
 private def argsFor (e : Rate) : List V :=
@@ -68,7 +72,7 @@ def render (decimal : Rat → String) (fuel : Nat) (e : Rate) :=
   execute decimal builderFn [encode e, .callable "bindParameter"] fun name args =>
     if name = "_render_tree" then runTree decimal fuel args else none
 
-private theorem species_correct (x : String) (m : Mode) (d : Rat → String) :
+theorem species_correct (x : String) (m : Mode) (d : Rat → String) :
     speciesText d (encode (.atom (.species x m))) =
       some (.string (lower d (.atom (.species x m))).text) := by
   cases m <;> simp [speciesText, execute, call, builderSpeciesFn, speciesFn, exec, eval, initial,

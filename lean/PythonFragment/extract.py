@@ -151,6 +151,8 @@ def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to o
             func=ast.Name(id="isinstance"), args=[x, ast.Name(id="str")], keywords=[]
         ):
             return {"isStr": {"arg": expr(x)}}
+        case ast.Compare(left=k, ops=[ast.In()], comparators=[d]):
+            return {"contains": {"table": expr(d), "key": expr(k)}}
         case ast.Compare(left=k, ops=[ast.NotIn()], comparators=[d]):
             return {"missing": {"key": expr(k), "table": expr(d)}}
         case ast.Subscript(value=table, slice=key):
@@ -186,6 +188,12 @@ def field_init(keyword):
 
 def stmt(node):  # noqa: PLR0911  # Each supported statement maps to one constructor.
     match node:
+        case ast.Expr(
+            value=ast.Call(
+                func=ast.Attribute(value=obj, attr="add"), args=[v], keywords=[]
+            )
+        ):
+            return {"setAdd": {"owner": expr(obj), "value": expr(v)}}
         case ast.Assign(
             targets=[ast.Name(id=name)],
             value=ast.Call(func=ast.Name(id=cls), args=[], keywords=kws),
@@ -313,6 +321,10 @@ def extract(module, name):
             n for n in module.body if isinstance(n, ast.ClassDef) and n.name == owner
         ]
     (fn,) = [n for n in scope.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    return function(module, fn)
+
+
+def function(module, fn, captured=()):
     match fn.args:
         case ast.arguments(
             posonlyargs=[],
@@ -336,13 +348,14 @@ def extract(module, name):
         raise ValueError("the modeled built-ins must not be shadowed in the function")
     imported = imports(module)
     functions = {item.name for item in module.body if isinstance(item, ast.FunctionDef)}
+    local_names = bindings | set(params) | set(captured)
     for node in ast.walk(fn):
-        if isinstance(node, ast.Name) and node.id in functions - bindings - set(params):
+        if isinstance(node, ast.Name) and node.id in functions - local_names:
             node.module_function = True
 
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             local = node.func.id
-            if local in imported and local not in bindings and local not in params:
+            if local in imported and local not in local_names:
                 node.func.id = imported[local]
     body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
     if not body or not isinstance(body[-1], ast.Return) or body[-1].value is None:
@@ -371,6 +384,24 @@ def extract(module, name):
     }
 
 
+def closure(module, name):
+    """Extract both functions and the local binding used to pass the callback."""
+    (outer,) = [
+        n for n in module.body if isinstance(n, ast.FunctionDef) and n.name == name
+    ]
+    body = outer.body[1:] if ast.get_docstring(outer) is not None else outer.body
+    match body:
+        case [ast.FunctionDef() as inner, ast.Return() as result]:
+            outer.body = [result]
+            caller = function(module, outer, [inner.name])
+            callee = function(module, inner, [*caller["params"], inner.name])
+            return {"outer": caller, "localName": inner.name, "inner": callee}
+        case _:
+            raise unsupported(outer)
+
+
 if __name__ == "__main__":
-    reader = {"function": extract, "fields": record_fields}[sys.argv[1]]
+    reader = {"function": extract, "fields": record_fields, "closure": closure}[
+        sys.argv[1]
+    ]
     print(json.dumps(reader(parse_module(Path(sys.argv[2])), sys.argv[3])))

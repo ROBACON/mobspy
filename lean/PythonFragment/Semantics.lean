@@ -118,9 +118,12 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     return .list lists.flatten
   | .pair a b => return .pair (← eval f a) (← eval f b)
   | .lookup table key => do
-    let .dictionary d ← eval f table | none
+    let t ← eval f table
     let .string k ← eval f key | none
-    return .integer (← d.lookup k)
+    match t with
+    | .dictionary d => return .integer (← d.lookup k)
+    | .mapping lookup => return .identity (← lookup k)
+    | _ => none
   | .dictionaryCall name arg => do
     return .dictionary (← f.globals.dictionaryCall name (← eval f arg))
   | .roundInt a => eval f a >>= integerConversion roundEven
@@ -128,6 +131,10 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .isStr a => do
     let v ← eval f a
     return .boolean (match v with | .string _ => true | _ => false)
+  | .contains table key => do
+    let .mapping lookup ← eval f table | none
+    let .string k ← eval f key | none
+    return .boolean (lookup k).isSome
   | .missing k d => do
     let .string s ← eval f k | none
     let .dictRef ← eval f d | none
@@ -148,6 +155,7 @@ private def initField (f : Frame K) (r : RecordValue K) : FieldInit → Option (
 
 def exec [DecidableEq K] (s : Stmt) (f : Frame K) : Option (Frame K) :=
   match s with
+  | .setAdd .. => none  -- Requires the shared-set interpreter.
   | .newRecord name cls fields => do
     let declared ← f.globals.recordFields cls
     let names := fields.map fun | .emptyList k | .scalar k _ => k

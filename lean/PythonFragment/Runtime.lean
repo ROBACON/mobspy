@@ -22,6 +22,10 @@ inductive Value (K : Type) where
   | dictionary (d : Dictionary K)
   | object (className : String) (field : String → Option (Value K))
   | callable (name : String)
+  | mapping (lookup : K → Option Nat)
+  | identity (id : Nat)
+  | setRef
+  | closureRef
   | recordRef
   | dictRef
 
