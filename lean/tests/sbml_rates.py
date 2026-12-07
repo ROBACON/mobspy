@@ -8,7 +8,7 @@ from operator import add
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from mobspy import BaseSpecies, Simulation, Zero, u
+from mobspy import BaseSpecies, ModelParameters, Simulation, Zero, u
 from mobspy.dsl.session_context import reset_session
 
 LEAN = Path(__file__).resolve().parents[1]
@@ -17,14 +17,23 @@ MATH = "{http://www.w3.org/1998/Math/MathML}"
 VOLUME = 3
 
 
-def exported_model(
-    reactants, rate, *, initial_amount=0, volume_unit=u.liter, time_unit=u.second
+def exported_model(  # noqa: PLR0913  # Model and native unit choices.
+    reactants,
+    rate,
+    *,
+    initial_amount=0,
+    volume_unit=u.liter,
+    time_unit=u.second,
+    parameterized=False,
 ):
     reset_session()
     a, b, c = BaseSpecies(["A", "B", "C"])
     species = {"A": a, "B": b}
     terms = [copies * species[name] for name, copies in reactants]
     lhs = reduce(add, terms) if terms else Zero
+    if parameterized:
+        k = ModelParameters(rate)
+        rate = k
     lhs >> c @ rate  # MobsPy registers a reaction when this expression is evaluated.
     c(initial_amount)
     sim = Simulation(a | b | c)

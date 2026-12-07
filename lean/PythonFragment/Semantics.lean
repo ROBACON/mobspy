@@ -23,6 +23,17 @@ def textOf (f : Frame K) : Value K → Option String
   | .string k => f.globals.toText k
   | _ => none
 
+/-- Numerical projection for the exact-arithmetic interpretation of finite scalars. -/
+def scalar : Value K → Option Rat
+  | .finiteFloat x => some x
+  | .integer i => some i
+  | _ => none
+
+def integralExponent : Value K → Option Int
+  | .integer i => some i
+  | .finiteFloat x => if x.den = 1 then some x.num else none
+  | _ => none
+
 def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
   | .var name => f.locals name
   | .integer i => some (.integer i)
@@ -32,10 +43,43 @@ def eval [DecidableEq K] (f : Frame K) : Expr → Option (Value K)
     let .list xs ← eval f a | none
     let .list ys ← eval f b | none
     return .list (xs ++ ys)
-  | .repeatList a b => do
-    let .list xs ← eval f a | none
-    let .integer n ← eval f b | none
-    return .list (List.replicate n.toNat xs).flatten
+  | .divide a b => do
+    let .unit x ← eval f a | none
+    let .unit y ← eval f b | none
+    return .unit (fun u => x u - y u)
+  | .multiply a b => do
+    let x ← eval f a
+    let y ← eval f b
+    match x, y with
+    | .list xs, .integer n => return .list (List.replicate n.toNat xs).flatten
+    | .unit x, .unit y => return .unit (fun u => x u + y u)
+    | .integer i, .integer j => return .integer (i * j)
+    | _, _ =>
+      guard f.globals.exactArithmetic
+      return .finiteFloat ((← scalar x) * (← scalar y))
+  | .subtractInt a b => do
+    let .integer x ← eval f a | none
+    let .integer y ← eval f b | none
+    return .integer (x - y)
+  | .power a b => do
+    let base ← eval f a
+    let i ← eval f b >>= integralExponent
+    match base with
+    | .unit x => return .unit (fun u => x u * i)
+    | .finiteFloat x =>
+      guard f.globals.exactArithmetic
+      guard (0 < x)
+      return .finiteFloat (x ^ i)
+    | _ => none
+  | .numericEq a b => do
+    let x ← eval f a >>= scalar
+    let y ← eval f b >>= scalar
+    return .boolean (x == y)
+  | .formatValue a => do
+    match ← eval f a with
+    | .string k => return .string k
+    | .finiteFloat x => return .string (← f.globals.fromText (← f.globals.formatNumber x))
+    | _ => none
   | .length value => do
     let .list xs ← eval f value | none
     return .integer xs.length

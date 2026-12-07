@@ -9,6 +9,8 @@ namespace PythonFragment
 
 /-- Keys can be abstract. String literals and joining require a concrete text encoding. -/
 inductive Value (K : Type) where
+  /-- Formal powers of the native unit generators, including their scales. -/
+  | unit (powers : String → Int)
   | integer (i : Int)
   /-- The exact numerical value of a finite Python float. -/
   | finiteFloat (x : Rat)
@@ -23,7 +25,10 @@ inductive Value (K : Type) where
 
 /-- Implementations of imported pure dictionary functions and plain record constructors. -/
 structure Globals (K : Type) where
-  /-- Concrete text operations are available when the proof supplies an encoding for keys. -/
+  /-- Opt in to exact rational arithmetic for physical-unit proofs. -/
+  exactArithmetic : Bool := false
+  /-- Printed form of a finite scalar, supplied for proofs about formatting. -/
+  formatNumber : Rat → Option String := fun _ => none
   fromText : String → Option K := fun _ => none
   toText : K → Option String := fun _ => none
   dictionaryCall : String → Value K → Option (Dictionary K) := fun _ _ => none

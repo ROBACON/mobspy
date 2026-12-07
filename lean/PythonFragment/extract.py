@@ -40,14 +40,12 @@ def comprehension(element, generators):
     return body
 
 
-def sequence_expr(node):  # noqa: PLR0911  # Each sequence operation has its own syntax.
+def sequence_expr(node):
     match node:
         case ast.List(elts=[value]):
             return {"singleton": {"value": expr(value)}}
         case ast.BinOp(left=a, op=ast.Add(), right=b):
             return {"concatLists": {"left": expr(a), "right": expr(b)}}
-        case ast.BinOp(left=a, op=ast.Mult(), right=b):
-            return {"repeatList": {"values": expr(a), "times": expr(b)}}
         case ast.Call(func=ast.Name(id="len"), args=[x], keywords=[]):
             return {"length": {"value": expr(x)}}
         case ast.Call(func=ast.Name(id="range"), args=[x], keywords=[]):
@@ -64,7 +62,48 @@ def sequence_expr(node):  # noqa: PLR0911  # Each sequence operation has its own
             raise unsupported(node)
 
 
-def expr(node):  # noqa: PLR0911  # Each supported expression maps to one constructor.
+def numeric_expr(node):  # noqa: PLR0911  # One translation per operator.
+    match node:
+        case ast.BoolOp(op=ast.Or(), values=[a, b]):
+            return {"ite": {"test": expr(a), "yes": expr(a), "no": expr(b)}}
+        case ast.BoolOp(op=ast.And(), values=[a, b]):
+            return {"ite": {"test": expr(a), "yes": expr(b), "no": expr(a)}}
+        case ast.BinOp(left=a, op=ast.Mult(), right=b):
+            return {"multiply": {"left": expr(a), "right": expr(b)}}
+        case ast.BinOp(left=a, op=ast.Div(), right=b):
+            return {"divide": {"left": expr(a), "right": expr(b)}}
+        case ast.BinOp(left=a, op=ast.Sub(), right=b):
+            return {"subtractInt": {"left": expr(a), "right": expr(b)}}
+        case ast.BinOp(left=a, op=ast.Pow(), right=b):
+            return {"power": {"base": expr(a), "exponent": expr(b)}}
+        case ast.Compare(left=a, ops=[ast.Eq()], comparators=[b]):
+            return {"numericEq": {"left": expr(a), "right": expr(b)}}
+        case _:
+            return sequence_expr(node)
+
+
+def formatted_string(parts):
+    values = None
+    for part in parts:
+        match part:
+            case ast.Constant(value=str()):
+                value = expr(part)
+            case ast.FormattedValue(value=v, conversion=-1, format_spec=None):
+                value = {"formatValue": {"arg": expr(v)}}
+            case _:
+                raise unsupported(part)
+        singleton = {"singleton": {"value": value}}
+        values = (
+            singleton
+            if values is None
+            else {"concatLists": {"left": values, "right": singleton}}
+        )
+    if values is None:
+        return {"stringLit": {"text": ""}}
+    return {"joinStrings": {"separator": "", "values": values}}
+
+
+def expr(node):  # noqa: PLR0911, PLR0912  # Each supported expression maps to one constructor.
     match node:
         case ast.Name(id=name):
             return {"var": {"name": name}}
@@ -90,8 +129,10 @@ def expr(node):  # noqa: PLR0911  # Each supported expression maps to one constr
             return {"dictionaryCall": {"qualifiedName": name, "arg": expr(arg)}}
         case ast.IfExp(test=t, body=a, orelse=b):
             return {"ite": {"test": expr(t), "yes": expr(a), "no": expr(b)}}
+        case ast.JoinedStr(values=parts):
+            return formatted_string(parts)
         case _:
-            return sequence_expr(node)
+            return numeric_expr(node)
 
 
 def block(nodes):

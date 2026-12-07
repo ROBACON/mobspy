@@ -16,6 +16,13 @@ from scipy.constants import N_A
 from mobspy.exceptions import UnitError
 from mobspy.expressions.evaluation import OverrideQuantity
 from mobspy.units.registry import u as _mobspy_u
+from mobspy.units.scaling import (
+    count_rate_basis,
+    literal_rate_value,
+    particle_rate_factor,
+    rate_target,
+    scaled_reference,
+)
 from mobspy.units.validation import real_magnitude
 
 _ur = _mobspy_u.unit_registry_object
@@ -252,13 +259,13 @@ class ModelUnitContext:
         amount_rate = declared_amount / self.time_unit
         # Inverse time means a law on particle numbers. An explicit
         # amount/time is a direct extent rate only for a zero-order source.
-        per_count = quantity.is_compatible_with(1 / self.time_unit) or (
-            order == 0 and quantity.is_compatible_with(amount_rate)
+        per_count = count_rate_basis(
+            order,
+            quantity.is_compatible_with(1 / self.time_unit),
+            quantity.is_compatible_with(amount_rate),
         )
-        target = (
-            amount_rate
-            if per_count
-            else (self.volume_unit / declared_amount) ** power / self.time_unit
+        target = rate_target(
+            self.time_unit, self.volume_unit, declared_amount, order, per_count
         )
         if not quantity.is_compatible_with(target):
             raise UnitError(
@@ -271,9 +278,9 @@ class ModelUnitContext:
         # A missing substance dimension denotes particles. A parameter is
         # already bound in native units for all its *explicit* dimensions.
         implicit_factor = 1.0
-        if not molar and self.substance_unit is not None and power != 0:
+        if not molar and self.substance_unit is not None and order != 1:
             particles_per_amount = float((1 * amount_unit).to("mole").magnitude) * N_A
-            implicit_factor = particles_per_amount**power
+            implicit_factor = particle_rate_factor(particles_per_amount, order)
         return target, implicit_factor, per_count
 
     def convert_rate(
@@ -290,9 +297,12 @@ class ModelUnitContext:
 
         quantity = self._to_plain_quantity(quantity)
         target, factor, per_count = self._rate_units(quantity, reaction_order)
-        if self.substance_unit is None and "[substance]" in quantity.dimensionality:
-            factor *= N_A ** (1 - reaction_order)
-        magnitude = quantity.to(target).magnitude * factor
+        moles_to_items = (
+            self.substance_unit is None and "[substance]" in quantity.dimensionality
+        )
+        magnitude = literal_rate_value(
+            quantity.to(target).magnitude, factor, reaction_order, moles_to_items, N_A
+        )
         return magnitude, dimension, per_count
 
     def symbolic_rate(
@@ -300,9 +310,7 @@ class ModelUnitContext:
     ) -> tuple[str, bool]:
         """Validate a symbolic coefficient at its use site, after parameter binding."""
         _, factor, per_count = self._rate_units(self._to_plain_quantity(units), order)
-        if factor != 1:
-            expression = f"({expression} * {factor})"
-        return expression, per_count
+        return scaled_reference(expression, factor), per_count
 
     def convert_counts(  # noqa: PLR0911  # many returns
         self,

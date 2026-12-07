@@ -10,6 +10,7 @@ LEAN = Path(__file__).resolve().parents[1]
 COUNTER = Path("mobspy/dsl/species_utils.py")
 EXPANSION = Path("mobspy/compiler/expansion.py")
 RATES = Path("mobspy/expressions/rate_functions.py")
+SCALING = Path("mobspy/units/scaling.py")
 TYPES = Path("mobspy/types.py")
 RUNNER = Path("mobspy/sbml/runner.py")
 
@@ -17,6 +18,12 @@ RUNNER = Path("mobspy/sbml/runner.py")
 @pytest.mark.parametrize(
     ("target", "original", "mutation", "proof"),
     [
+        (
+            SCALING,
+            "particles_per_amount ** (order - 1)",
+            "particles_per_amount ** (1 - order)",
+            "CoefficientBinding",
+        ),
         (
             COUNTER,
             "to_return[species] += stoichiometry",
@@ -49,6 +56,7 @@ RUNNER = Path("mobspy/sbml/runner.py")
         ),
     ],
     ids=[
+        "reverse-particle-exponent",
         "overwrite-repeated-species",
         "one-volume-for-all-count-orders",
         "lose-repeated-reactant",
@@ -63,7 +71,7 @@ def test_source_change_breaks_proof(tmp_path, target, original, mutation, proof)
         project,
         ignore=shutil.ignore_patterns(".lake", "__pycache__", ".pytest_cache"),
     )
-    for source in [COUNTER, RUNNER, EXPANSION, TYPES, RATES]:
+    for source in [COUNTER, RUNNER, EXPANSION, TYPES, RATES, SCALING]:
         (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(LEAN.parent / source, tmp_path / source)
     command = ["lake", "build", "MobsPySource"]

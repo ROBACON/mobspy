@@ -9,6 +9,7 @@ from scipy.constants import N_A
 
 from mobspy.exceptions import ParameterError
 from mobspy.units.model_context import ModelUnitContext
+from mobspy.units.scaling import bound_value, parameter_target
 from mobspy.units.validation import real_magnitude
 
 if TYPE_CHECKING:
@@ -50,10 +51,13 @@ def parameter_magnitude(value: Quantity, context: ModelUnitContext) -> float:
     time = real_magnitude(dimensions.get("[time]", 0))
     if length and not context.dimension:
         raise ParameterError("A spatial parameter requires a spatial model")
-    target = (
-        context.time_unit**time
-        * context.volume_unit ** (length / (context.dimension or 1))
-        * (context.substance_unit or context.time_unit._REGISTRY.mole) ** substance
+    target = parameter_target(
+        context.time_unit,
+        context.volume_unit,
+        context.substance_unit or context.time_unit._REGISTRY.mole,
+        time,
+        length / (context.dimension or 1),
+        substance,
     )
     magnitude = real_magnitude(value.to(target).magnitude)
-    return magnitude * (N_A**substance if context.substance_unit is None else 1)
+    return bound_value(magnitude, substance, context.substance_unit is None, N_A)

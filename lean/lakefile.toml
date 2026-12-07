@@ -46,6 +46,11 @@ path = "../mobspy/expressions/rate_functions.py"
 text = true
 
 [[input_file]]
+name = "unitScaling"
+path = "../mobspy/units/scaling.py"
+text = true
+
+[[input_file]]
 name = "pythonExtractor"
 path = "PythonFragment/extract.py"
 text = true
@@ -56,4 +61,4 @@ needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
-needs = ["speciesUtils", "sbmlRunner", "expansion", "modelTypes", "rateFunctions"]
+needs = ["speciesUtils", "sbmlRunner", "expansion", "modelTypes", "rateFunctions", "unitScaling"]

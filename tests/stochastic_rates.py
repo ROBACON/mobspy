@@ -7,17 +7,22 @@ import basico
 import pytest
 from scipy.constants import N_A
 
-from mobspy import BaseSpecies, Simulation, Zero, u
+from mobspy import BaseSpecies, ModelParameters, Simulation, Zero, u
 from mobspy.dsl.session_context import reset_session
 from mobspy.sbml.runner import copasi_model
 
 
-def initial_propensity(reactants, counts, rate, volume, method, amount_unit="item"):
+def initial_propensity(
+    reactants, counts, rate, volume, method, amount_unit="item", *, parameterized=False
+):
     reset_session()
     a, b, product = BaseSpecies(["A", "B", "Product"])
     species = {"A": a, "B": b}
     terms = [m * species[name] for name, m in reactants]
     lhs = reduce(add, terms) if terms else Zero
+    if parameterized:
+        k = ModelParameters(rate)
+        rate = k
     lhs >> product @ rate
     for name, n in counts.items():
         initial = n

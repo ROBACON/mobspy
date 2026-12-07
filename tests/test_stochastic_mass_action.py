@@ -34,3 +34,20 @@ def test_four_particles_survive_molar_stage_transfer(method):
     assert [n * N_A for n in chain.fres["A"]] == pytest.approx(
         [4] * len(chain.fres["Time"])
     )
+
+
+@pytest.mark.parametrize(
+    ("reactants", "expected"), [([], 1.5), ([("A", 2), ("B", 1)], 18)]
+)
+def test_parameter_preserves_molar_model_propensity(reactants, expected):
+    for parameterized in (False, True):
+        rate = initial_propensity(
+            reactants,
+            {"A": 3, "B": 2},
+            90 / u.minute,
+            3,
+            "directmethod",
+            "mole",
+            parameterized=parameterized,
+        )
+        assert rate == pytest.approx(expected, rel=1e-12, abs=0)
