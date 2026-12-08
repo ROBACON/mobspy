@@ -50,14 +50,14 @@ private theorem last_padded (xs : List Rat) (n : Nat) :
   | cons => simp [padded]
 
 private def startTest : Expr :=
-  let p := Expr.var "previous_time"
-  let t := Expr.var "stage_time"
-  .ite (.ite p (.ite t (.equals (.first t) (.integer 0)) t) p) (.integer 1) (.integer 0)
+  match mergeFn.body with
+  | .seq _ (.seq _ (.seq (.assign _ value) _)) => value
+  | _ => .noneLit
 
 private theorem start_eval (f : Frame String) (p t : List Rat)
     (hp : f.locals "previous_time" = some (numbers p)) (ht : f.locals "stage_time" = some (numbers t)) :
     eval f startTest = some (.integer (skip p t)) := by
-  cases p <;> cases t <;> simp [startTest, eval, hp, ht, numbers, skip, scalar]
+  cases p <;> cases t <;> simp [startTest, mergeFn, eval, hp, ht, numbers, skip, scalar]
   split <;> simp_all
 
 private theorem offset_eval (f : Frame String) (xs : List Rat)
@@ -119,7 +119,7 @@ private theorem prepare (a b : Table) (timeEntry : b.lookup "Time" = some (times
     simp [eval, f₄, f₃, f₂, Frame.bind, numbers, kept, nonneg]
   have tm := times_eval f₅ (times a) (kept a b) (lastOrZero (times a)) (by rfl) (by rfl) (by rfl) (by rfl)
   change exec mergeFn.body f = _
-  dsimp only [startTest, f₂, p] at start
+  dsimp only [startTest, mergeFn, f₂, p] at start
   dsimp only [f₃, f₂, p] at offset
   dsimp only [f₄, f₃, f₂, p] at tail
   dsimp only [f₅, f₄, f₃, f₂, p] at tm

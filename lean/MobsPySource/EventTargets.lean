@@ -144,7 +144,7 @@ private theorem pass (f : Frame String) (es todo : List Entry) (r : Render)
           ok.2 _ (by decide : ¬mutableName "_event_targets"),
           ok.2 _ (by decide : ¬mutableName "characteristics_to_object"),args,initial,iterValues]
       have one : exec entryBody st = some next := by
-        change ((eval st test) >>= _) = _
+        change ((eval st test >>= truthValue st) >>= _) = _
         rw [cond]; simp only [hit, beq_self_eq_true]
         change ((eval st (match targetLoop with | .loop _ it _ => it | _ => .noneLit) >>= iterValues) >>= _) = _
         rw [iterable]; exact run
@@ -155,7 +155,7 @@ private theorem pass (f : Frame String) (es todo : List Entry) (r : Render)
         good keepPhase (by rw [value]; split <;> simp_all [st,Frame.bind])
       exact ⟨last, by simpa [st, one] using tail, done, by simpa [choose,Matches,hit] using lookup⟩
     · have one : exec entryBody st = some st := by
-        change ((eval st test) >>= _) = _
+        change ((eval st test >>= truthValue st) >>= _) = _
         rw [cond]; simp [hit,exec]
       obtain ⟨last,tail,done,lookup⟩ := ih st old ready phase prior
       exact ⟨last, by simpa [st, one] using tail, done, by simpa [choose,Matches,hit] using lookup⟩

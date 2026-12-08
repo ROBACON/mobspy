@@ -97,7 +97,7 @@ private theorem tree_correct (e : Rate) (d : Rat → String) (reg : Registry)
         funext (ihr f (by simp [depth] at enough; omega))
       unfold argsFor at hl hr
       simp [argsFor, runTree, treeFn, invoke, stmt, expr, readOnly, base, encode, eval, Frame.bind,
-        bind, pure, StateT.bind, StateT.pure, StateT.lift, guard,
+        liftM, monadLift, MonadLift.monadLift, bind, pure, StateT.bind, StateT.pure, StateT.lift, guard,
         hl, hr, lower, Tree.text, collect, textOf, List.mapM_cons, String.intercalate_cons_cons,
         String.append_assoc]
 
@@ -112,7 +112,7 @@ private theorem compile_result (reg : Registry) (d : Rat → String) (e : Rate) 
     intro k s
     cases h : reg k <;>
       simp [callback, captured, kinetics, invoke, stmt, expr, readOnly, eval, Frame.bind, context,
-        bind, pure, StateT.bind, StateT.pure, StateT.lift, guard, modify,
+        liftM, monadLift, MonadLift.monadLift, bind, pure, StateT.bind, StateT.pure, StateT.lift, guard, modify,
         modifyGet, collect, h]
     rfl
   exact tree_correct e d reg callback hc (depth e) (Nat.le_refl _) old

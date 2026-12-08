@@ -5,7 +5,7 @@ testDriver = "MobsPyTests"
 [[require]]
 name = "pythonLean"
 git = "https://github.com/BioDisCo/language-semantics.git"
-rev = "539a1337529d0e239ff382698987337b2b4bc586"
+rev = "python-lean-v0.1.0"
 subDir = "python-lean"
 
 [[lean_lib]]

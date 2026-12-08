@@ -53,9 +53,9 @@ private theorem scan_correct (rest : List (String × List V)) (prior : List Stri
   | cons p tail ih =>
     obtain ⟨name, xs⟩ := p
     let row := (f.bind "index" (.integer prior.length)).bind "choices" (.list xs)
-    have test : eval row (.logicalNot (.var "choices")) = some (.boolean xs.isEmpty) := rfl
+    have test : eval row (.logicalNot (.var "choices")) = some (.boolean xs.isEmpty) := by cases xs <;> rfl
     change (do
-      let .boolean matched ← eval row (.logicalNot (.var "choices")) | none
+      let matched ← eval row (.logicalNot (.var "choices")) >>= truthValue row
       if matched then eval row errorExpr else scan tail (prior.length + 1) row) = _
     rw [test]
     cases xs with
