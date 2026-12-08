@@ -1,8 +1,10 @@
+import MobsPySource.ExactArithmetic
 import MobsPySource.SpeciesHistory
 import MobsPySource.StageSeed
 
 /-! Restoration of a returning species in a discrete, item-based stage. -/
 namespace MobsPySource.StageRestore
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment
 
 abbrev V := Value String
@@ -14,12 +16,12 @@ private def valueOf (fn : Function) (args : List V) (g : Globals String := {}) :
   (call fn args g).map Prod.fst
 
 private def factor (args : List V) := valueOf factorFn args {
-  exactArithmetic := true
+  arithmetic := .exact
   functionCall := fun name vs =>
     if name = "particles_per_amount" then valueOf particlesFn vs else none }
 
 private def environment (flag : String) : Globals String where
-  exactArithmetic := true
+  arithmetic := .exact
   constants := fun name => if name = "END_FLAG_SPECIES_NAME" then some (.string flag) else none
   toText := some
   fromText := some

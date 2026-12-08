@@ -1,16 +1,18 @@
+import MobsPySource.ExactArithmetic
 import PythonFragment
 import MobsPy.ParticleUnits
 
 /-! Conditions compare native amounts in the model and concentrations in SBML.
 The variant inventory and Pint's conversion into native units are inputs. -/
 namespace MobsPySource.Conditions
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment MobsPy.ParticleUnits
 
 private def threshold := pythonFromFile% "../../mobspy/dsl/logic_operators.py" "_threshold_concentration"
 
 def converted (x : Rat) (v : Positive) (density : Bool) : Option Rat := do
   let (value, _) ← call threshold [.finiteFloat x, .finiteFloat v.val, .boolean density]
-    ({exactArithmetic := true} : Globals String)
+    ({arithmetic := .exact} : Globals String)
   scalar value
 
 theorem threshold_correct (x : Rat) (v : Positive) (density : Bool) :

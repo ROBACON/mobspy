@@ -1,7 +1,9 @@
+import MobsPySource.ExactArithmetic
 import MobsPySource.StageMerge
 
 /-! Source-linked per-sample volume assignment and conversion to native amounts. -/
 namespace MobsPySource.SampleVolumes
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment MobsPy.StageMerge
 
 private abbrev V := Value String
@@ -15,7 +17,7 @@ def appendValues (old mergedTime : V) (volume : Rat) :=
 def appendVolumes (old : List Rat) := appendValues (numbers old)
 
 def amounts (xs vs : V) :=
-  (call amountsFn [xs, vs] ({exactArithmetic := true} : Globals String)).map Prod.fst
+  (call amountsFn [xs, vs] ({arithmetic := .exact} : Globals String)).map Prod.fst
 
 theorem append_correct (old ts : List Rat) (v : Rat) :
     appendVolumes old (numbers ts) v =

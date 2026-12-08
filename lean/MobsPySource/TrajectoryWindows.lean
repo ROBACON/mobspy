@@ -1,3 +1,4 @@
+import MobsPySource.ExactArithmetic
 import MobsPy.TrajectoryWindows
 import PythonFragment.Comprehension
 import PythonFragment.Generator
@@ -7,6 +8,7 @@ import PythonFragment.Semantics
 /-! Reporting deadlines in the Python adapter, under exact arithmetic.
 The cursor theorem uses any finite ordered trace from the backend. -/
 namespace MobsPySource.TrajectoryWindows
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment
 
 private def driver := pythonGeneratorSteps% "../../mobspy/sbml/trajectory.py" "_continued_output"
@@ -54,7 +56,7 @@ private def fn := pythonFromFile% "../../mobspy/sbml/trajectory.py" "_report_dea
 
 def deadline (start width : Rat) (i n : Nat) :=
   (call (K := String) fn [.finiteFloat start, .finiteFloat width, .integer i, .integer n]
-    {exactArithmetic := true}).map Prod.fst
+    {arithmetic := .exact}).map Prod.fst
 
 theorem deadline_eq (start width : Rat) (i n : Nat) (positive : 0 < n) :
     deadline start width i n = some (.finiteFloat (start + width * ((i : Rat) / n))) := by

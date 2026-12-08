@@ -1,8 +1,10 @@
+import MobsPySource.ExactArithmetic
 import MobsPySource.SampleVolumes
 
 /-! Conservation of a missing species' amount through any finite sequence of
 stage merges. All table columns and volumes use the first stage's units. -/
 namespace MobsPySource.InactiveSpecies
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment MobsPy.StageMerge TraceTable
 private abbrev V := Value String
 private def ratioFn := pythonFromFile% "../../mobspy/sbml/runner.py" "_carry_volume_ratio"
@@ -33,7 +35,7 @@ private def retained (s : Trace k) (b : Stage k) :=
   (times b.data).length - skip (times s.data) (times b.data)
 
 private def volumeRatio (old : V) (v : Rat) :=
-  (call ratioFn [old, .finiteFloat v] ({exactArithmetic := true} : Globals String)).map Prod.fst
+  (call ratioFn [old, .finiteFloat v] ({arithmetic := .exact} : Globals String)).map Prod.fst
 
 private theorem ratio_correct (s : Trace k) (b : Stage k) :
     volumeRatio (numbers s.volumes) b.volume = some (.finiteFloat (ratio s b)) := by

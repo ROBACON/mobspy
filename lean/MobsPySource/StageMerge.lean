@@ -1,9 +1,11 @@
+import MobsPySource.ExactArithmetic
 import MobsPySource.TraceTable
 import PythonFragment.Comprehension
 
 /-! Source-linked correctness of the stage merge, including its boundary
 decision, time offsets, dictionary keys, and species present in only one stage. -/
 namespace MobsPySource.StageMerge
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment MobsPy.StageMerge
 open TraceTable (numbers rows lookup_rows)
 export TraceTable (encode)
@@ -11,10 +13,10 @@ private abbrev V := Value String
 private def columnFn := pythonFromFile% "../../mobspy/sbml/runner.py" "_merge_stage_column"
 private def mergeFn := pythonFromFile% "../../mobspy/sbml/runner.py" "__add_simulations_data"
 private def env : Globals String := {
-  exactArithmetic := true, fromText := some,
+  arithmetic := .exact, fromText := some,
   constants := fun name => if name = "END_FLAG_SPECIES_NAME" then some (.string flagName) else none,
   functionCall := fun name args =>
-    if name = "_merge_stage_column" then (call columnFn args ({exactArithmetic := true} : Globals String)).map Prod.fst else none }
+    if name = "_merge_stage_column" then (call columnFn args ({arithmetic := .exact} : Globals String)).map Prod.fst else none }
 
 variable (ratio : Rat)
 
@@ -61,22 +63,22 @@ private theorem start_eval (f : Frame String) (p t : List Rat)
   split <;> simp_all
 
 private theorem offset_eval (f : Frame String) (xs : List Rat)
-    (h : f.locals "previous_time" = some (numbers xs)) :
+    (h : f.locals "previous_time" = some (numbers xs)) (exactMath : f.globals.arithmetic = .exact) :
     eval f (.ite (.var "previous_time") (.last (.var "previous_time")) (.floatRatio 0 1)) =
       some (.finiteFloat (lastOrZero xs)) := by
-  cases xs <;> simp [eval, h, numbers, lastOrZero, List.getLast?_cons]
+  cases xs <;> simp [eval, h, exactMath, numbers, lastOrZero, List.getLast?_cons]
 
 private theorem times_eval (f : Frame String) (p ts : List Rat) (offset : Rat)
     (hp : f.locals "previous_time" = some (numbers p))
     (ht : f.locals "kept_time" = some (numbers ts)) (ho : f.locals "offset" = some (.finiteFloat offset))
-    (exactMath : f.globals.exactArithmetic = true) :
+    (exactMath : f.globals.arithmetic = .exact) :
     eval f (.add (.var "previous_time") (.flatFor "t" (.var "kept_time")
       (.singleton (.add (.var "t") (.var "offset"))))) =
       some (numbers (p ++ ts.map (· + offset))) := by
   have hh := eval_flatFor (f := f) (name := "t") (it := .var "kept_time")
     (body := .singleton (.add (.var "t") (.var "offset"))) (xs := ts) (encode := Value.finiteFloat)
     (out := fun t => [.finiteFloat (t + offset)]) (by simp [eval, ht, numbers, iterValues])
-    (by intro x _; simp [eval, Frame.bind, ho, exactMath, guard, scalar])
+    (by intro x _; simp [eval, Frame.bind, ho, exactMath, scalar])
   rw [eval, hh]
   simp only [eval, hp, numbers, Option.bind_some, Option.bind_eq_bind]
   simp [List.map_append, List.map_map, Function.comp_def]
@@ -113,7 +115,7 @@ private theorem prepare (a b : Table) (timeEntry : b.lookup "Time" = some (times
   let f₄ := f₃.bind "offset" (.finiteFloat (lastOrZero (times a)))
   let f₅ := f₄.bind "kept_time" (numbers (kept a b))
   have start := start_eval f₂ (times a) (times b) (by rfl) (by rfl)
-  have offset := offset_eval f₃ (times a) (by rfl)
+  have offset := offset_eval f₃ (times a) (by rfl) (by rfl)
   have tail : eval f₄ (.sliceFrom (.var "stage_time") (.var "start")) = some (numbers (kept a b)) := by
     have nonneg : ¬ (cut a b : Int) < 0 := by omega
     simp [eval, f₄, f₃, f₂, Frame.bind, numbers, kept, nonneg]
@@ -189,7 +191,8 @@ theorem merge_correct (a b : Table) (ha : aligned a) (hb : aligned b)
   change (call mergeFn [encode a, encode b, .finiteFloat ratio] env).map Prod.fst = _
   unfold call
   rw [show (guard ([encode a, encode b, .finiteFloat ratio].length = mergeFn.params.length) : Option Unit) = some () from rfl]
-  simp only [Option.bind_eq_bind, Option.bind_some, h]
+  simp only [show scalarInputs env.arithmetic [encode a, encode b, .finiteFloat ratio] = some _ from rfl,
+    Option.bind_eq_bind, Option.bind_some, h]
   have each := cell_correct ratio a b ha hb
   have vals : eval (ready ratio a b) mergeFn.result = some (encode ((outputKeys a b).map fun k => (k, joined ratio a b k))) := by
     have dom (t : Table) : (rows t).map Prod.fst = keys t := by simp [rows, keys, List.map_map]

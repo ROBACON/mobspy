@@ -1,3 +1,4 @@
+import MobsPySource.ExactArithmetic
 import PythonFragment
 import MobsPy.ParticleUnits
 
@@ -5,6 +6,7 @@ import MobsPy.ParticleUnits
 of their explicit dimensions by Pint. -/
 
 namespace MobsPySource.CoefficientBinding
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment MobsPy.ParticleUnits
 
 def basisFn : Function := pythonFromFile% "../../mobspy/units/scaling.py" "count_rate_basis"
@@ -16,7 +18,7 @@ def referenceFn : Function := pythonFromFile% "../../mobspy/units/scaling.py" "s
 /-- Decimal formatting is supplied by the caller. Algebra is interpreted exactly. -/
 def execute (fn : Function) (args : List (Value String)) (decimal : Rat → String := toString) :=
   let env : Globals String := {
-    exactArithmetic := true
+    arithmetic := .exact
     fromText := some
     toText := some
     formatNumber := fun x => some (decimal x) }

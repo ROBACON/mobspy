@@ -1,8 +1,10 @@
+import MobsPySource.ExactArithmetic
 import MobsPySource.TraceTable
 
 /-! A stage records final amounts for its own concrete species. For every other
 species, the stored amount and its source stage survive the update together. -/
 namespace MobsPySource.SpeciesHistory
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment TraceTable
 
 private abbrev V := Value String
@@ -29,7 +31,7 @@ def entry (s : Stage) (key : String) := (s.submitted.lookup key).map (saved s ke
 
 private def globals : Globals String where
   functionCall name args := if name = "_last_reported_amount" then
-    (call amountFn args {exactArithmetic := true}).map Prod.fst else none
+    (call amountFn args {arithmetic := .exact}).map Prod.fst else none
 
 private theorem terminal (xs : List Rat) (initial volume : Rat) :
     globals.functionCall "_last_reported_amount" [numbers xs, .finiteFloat initial, .finiteFloat volume] =

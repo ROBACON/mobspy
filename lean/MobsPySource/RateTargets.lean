@@ -42,14 +42,19 @@ def parameterUnit {m : Nat} (s : Shape m) (u : NativeUnits) :=
   execute parameterFn [.unit u.time, .unit u.volume, .unit u.amount, .finiteFloat (-1),
     .finiteFloat (s.volumePower : Rat), .finiteFloat (s.dimensions.substancePower m : Rat)]
 
+private theorem rate_target_eval (time volume amount : UnitPowers) (order : Int) (count : Bool) :
+    execute rateFn [.unit time, .unit volume, .unit amount, .integer order, .boolean count] =
+      some (.unit (if count then fun i => amount i - time i
+        else fun i => (volume i - amount i) * (order - 1) - time i)) := by
+  cases count <;> rfl
+
 theorem same_target {m : Nat} (s : Shape m) (u : NativeUnits) :
     ∃ target, literalUnit s u = some (.unit target) ∧ parameterUnit s u = some (.unit target) := by
   let dims := s.dimensions
   let vp := s.volumePower
   refine ⟨fun i => -(u.time i) + u.volume i * vp + u.amount i * dims.substancePower m, ?_, ?_⟩
   · cases s <;> (try subst m) <;> (try by_cases hm : m = 1) <;>
-      simp_all [literalUnit, execute, call, rateFn, exec, eval, initial, Frame.bind,
-        integralExponent, guard, countBasis, vp, dims, Shape.dimensions, Shape.volumePower,
+      simp_all [literalUnit, rate_target_eval, countBasis, vp, dims, Shape.dimensions, Shape.volumePower,
         Dimensions.substancePower, Int.sub_mul, Int.mul_sub] <;> try funext i <;> grind
   · simp [parameterUnit, execute, call, parameterFn, exec, eval, initial, Frame.bind,
       integralExponent, guard, vp, dims]

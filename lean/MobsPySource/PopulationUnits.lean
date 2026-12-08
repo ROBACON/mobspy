@@ -1,3 +1,4 @@
+import MobsPySource.ExactArithmetic
 import MobsPy.ParticleUnits
 import PythonFragment
 
@@ -6,6 +7,7 @@ share this Python conversion. Pint supplies the physical magnitude and the
 dimensionality of the input, and implements conversion to a compatible unit.
 The target unit and the integration over the compartment are computed by Python. -/
 namespace MobsPySource.PopulationUnits
+open scoped MobsPySource.ExactArithmetic
 open PythonFragment
 
 private def fn := pythonFromFile% "../../mobspy/units/scaling.py" "native_population"
@@ -30,7 +32,7 @@ reference sizes. Pint rejects a target with incompatible amount or size power.
 Dividing by the target scale gives the magnitude in that unit. -/
 private def pint (x P L : Rat) (substance density : Bool) : Globals String where
   fromText := some
-  exactArithmetic := true
+  arithmetic := .exact
   functionCall
     | "population_unit", args => (call unitFn args {fromText := some}).map Prod.fst
     | "Quantity.to", [_, .unit e] =>
