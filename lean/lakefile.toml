@@ -2,6 +2,12 @@ name = "mobspyProofs"
 defaultTargets = ["MobsPy", "MobsPyTests", "checkExpansion", "checkMassAction", "checkFiring", "checkBinaryFamily", "checkTransitionRates", "checkFamilyNetwork", "checkCondition", "checkEventTargets", "MobsPySource"]
 testDriver = "MobsPyTests"
 
+[[require]]
+name = "pythonLean"
+git = "https://github.com/BioDisCo/language-semantics.git"
+rev = "539a1337529d0e239ff382698987337b2b4bc586"
+subDir = "python-lean"
+
 [[lean_lib]]
 name = "MobsPy"
 
@@ -139,15 +145,6 @@ text = true
 name = "expressionNodes"
 path = "../mobspy/expressions/nodes.py"
 text = true
-
-[[input_file]]
-name = "pythonExtractor"
-path = "PythonFragment/extract.py"
-text = true
-
-[[lean_lib]]
-name = "PythonFragment"
-needs = ["pythonExtractor"]
 
 [[lean_lib]]
 name = "MobsPySource"
